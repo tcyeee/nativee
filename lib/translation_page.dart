@@ -1,7 +1,8 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'ollama_client.dart';
+import 'translation/translator.dart';
 
 const _bg = Color(0xFF1e1e2e);
 const _surface = Color(0xFF181825);
@@ -12,15 +13,15 @@ const _resultText = Color(0xFFa6e3a1);
 const _accent = Color(0xFF89b4fa);
 
 class TranslationPage extends StatefulWidget {
-  final OllamaClient? client;
-  const TranslationPage({super.key, this.client});
+  final Translator? translator;
+  const TranslationPage({super.key, this.translator});
 
   @override
   State<TranslationPage> createState() => _TranslationPageState();
 }
 
 class _TranslationPageState extends State<TranslationPage> {
-  late final OllamaClient _client;
+  late final Translator _translator;
   final _inputController = TextEditingController();
 
   String _sourceLang = 'zh';
@@ -28,26 +29,31 @@ class _TranslationPageState extends State<TranslationPage> {
   String _result = '';
   String? _error;
   bool _isTranslating = false;
-  bool _isConnected = false;
   Timer? _debounce;
+  StreamSubscription<String>? _sub;
 
   static const _languages = {'zh': '🇨🇳 中文', 'en': '🇺🇸 English'};
 
   @override
   void initState() {
     super.initState();
-    _client = widget.client ?? OllamaClient();
-    _refreshConnection();
+    // 没注入时用真实实现(后续任务接线);测试总是注入 FakeTranslator。
+    _translator = widget.translator ?? buildDefaultTranslator();
+    _translator.state.addListener(_onStateChanged);
+    _translator.ensureLoaded();
   }
 
-  Future<void> _refreshConnection() async {
-    final ok = await _client.isConnected();
-    if (mounted) setState(() => _isConnected = ok);
+  void _onStateChanged() {
+    if (mounted) setState(() {});
   }
+
+  ModelState get _modelState => _translator.state.value;
 
   void _onInputChanged(String value) {
     _debounce?.cancel();
     if (value.trim().isEmpty) {
+      _sub?.cancel();
+      _translator.cancel();
       setState(() {
         _result = '';
         _error = null;
@@ -55,39 +61,41 @@ class _TranslationPageState extends State<TranslationPage> {
       });
       return;
     }
+    if (_modelState != ModelState.ready) return;
     setState(() => _isTranslating = true);
-    _debounce = Timer(
-      const Duration(milliseconds: 800),
-      () => _translate(value),
+    _debounce = Timer(const Duration(milliseconds: 800), () => _startTranslation(value));
+  }
+
+  void _startTranslation(String text) {
+    _sub?.cancel();
+    _translator.cancel();
+    setState(() {
+      _result = '';
+      _error = null;
+      _isTranslating = true;
+    });
+    _sub = _translator.translate(text, _sourceLang, _targetLang).listen(
+      (chunk) {
+        if (mounted) setState(() => _result += chunk);
+      },
+      onError: (Object e) {
+        if (mounted) {
+          setState(() {
+            _error = e is TranslationException ? e.message : '翻译失败,请重试';
+            _isTranslating = false;
+          });
+        }
+      },
+      onDone: () {
+        if (mounted) setState(() => _isTranslating = false);
+      },
+      cancelOnError: true,
     );
   }
 
-  Future<void> _translate(String text) async {
-    setState(() {
-      _isTranslating = true;
-      _error = null;
-    });
-    try {
-      final result = await _client.translate(text, _sourceLang, _targetLang);
-      if (mounted) {
-        setState(() {
-          _result = result;
-          _isTranslating = false;
-          _isConnected = true;
-        });
-      }
-    } on OllamaException catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.message;
-          _isTranslating = false;
-          if (e.message.contains('未连接')) _isConnected = false;
-        });
-      }
-    }
-  }
-
   void _swapLanguages() {
+    _sub?.cancel();
+    _translator.cancel();
     setState(() {
       final tmp = _sourceLang;
       _sourceLang = _targetLang;
@@ -96,9 +104,9 @@ class _TranslationPageState extends State<TranslationPage> {
       _inputController.text = _result;
       _result = inputText;
     });
-    if (_inputController.text.isNotEmpty) {
+    if (_inputController.text.isNotEmpty && _modelState == ModelState.ready) {
       _debounce?.cancel();
-      _translate(_inputController.text);
+      _startTranslation(_inputController.text);
     }
   }
 
@@ -111,6 +119,8 @@ class _TranslationPageState extends State<TranslationPage> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _sub?.cancel();
+    _translator.state.removeListener(_onStateChanged);
     _inputController.dispose();
     super.dispose();
   }
@@ -159,7 +169,7 @@ class _TranslationPageState extends State<TranslationPage> {
               ),
             ),
             const SizedBox(height: 12),
-            _StatusBar(isConnected: _isConnected),
+            _StatusBar(modelState: _modelState),
           ],
         ),
       ),
@@ -425,31 +435,44 @@ class _ResultArea extends StatelessWidget {
 }
 
 class _StatusBar extends StatelessWidget {
-  final bool isConnected;
-  const _StatusBar({required this.isConnected});
+  final ModelState modelState;
+  const _StatusBar({required this.modelState});
 
   @override
   Widget build(BuildContext context) {
+    final (Color color, String label) = switch (modelState) {
+      ModelState.ready => (const Color(0xFFa6e3a1), '模型就绪 · 输入后自动翻译'),
+      ModelState.loading => (const Color(0xFFf9e2af), '正在加载模型…'),
+      ModelState.error => (Colors.redAccent, '模型加载失败'),
+    };
     return Row(
       children: [
         Container(
           width: 8,
           height: 8,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: isConnected
-                ? const Color(0xFFa6e3a1)
-                : Colors.redAccent,
-          ),
+          decoration: BoxDecoration(shape: BoxShape.circle, color: color),
         ),
         const SizedBox(width: 6),
-        Text(
-          isConnected
-              ? 'ollama 已连接 · 输入后自动翻译'
-              : 'ollama 未连接，请先运行 ollama serve',
-          style: const TextStyle(color: _subtext, fontSize: 11),
-        ),
+        Text(label, style: const TextStyle(color: _subtext, fontSize: 11)),
       ],
     );
   }
+}
+
+// 临时占位:后续任务替换为真实的 LlamaTranslator。
+Translator buildDefaultTranslator() => _UnavailableTranslator();
+
+class _UnavailableTranslator implements Translator {
+  final _state = ValueNotifier(ModelState.error);
+  @override
+  ValueListenable<ModelState> get state => _state;
+  @override
+  Future<void> ensureLoaded() async {}
+  @override
+  Stream<String> translate(String t, String f, String to) =>
+      Stream.error(TranslationException('推理引擎尚未接入'));
+  @override
+  void cancel() {}
+  @override
+  void dispose() => _state.dispose();
 }
