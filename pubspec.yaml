@@ -1,5 +1,5 @@
-name: better_express
-description: 中英翻译桌面应用
+name: nativee
+description: 本地离线中英翻译桌面应用 (macOS, Apple Silicon)
 version: 1.0.0+1
 
 environment:
@@ -12,7 +12,6 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  mocktail: ^1.0.4
   flutter_lints: ^3.0.0
 
 flutter:

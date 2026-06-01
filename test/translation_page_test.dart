@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:better_express/translation/translator.dart';
-import 'package:better_express/translation_page.dart';
+import 'package:nativee/translation/translator.dart';
+import 'package:nativee/translation_page.dart';
 import 'support/fake_translator.dart';
 
 Future<void> _pump(WidgetTester tester, FakeTranslator t) =>

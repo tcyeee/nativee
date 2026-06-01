@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'translation_page.dart';
 
 void main() {
-  runApp(const BetterExpressApp());
+  runApp(const NativeeApp());
 }
 
-class BetterExpressApp extends StatelessWidget {
-  const BetterExpressApp({super.key});
+class NativeeApp extends StatelessWidget {
+  const NativeeApp({super.key});
 
   @override
   Widget build(BuildContext context) {

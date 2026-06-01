@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
-import 'package:better_express/translation/translator.dart';
+import 'package:nativee/translation/translator.dart';
 
 /// 可控翻译替身:手动推 chunk、切换状态,用于 widget 测试。
 class FakeTranslator implements Translator {

@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:better_express/translation/translator.dart';
-import 'package:better_express/translation/llama_translator.dart';
+import 'package:nativee/translation/translator.dart';
+import 'package:nativee/translation/llama_translator.dart';
 
 class FakeLlamaEngine implements LlamaEngine {
   bool failLoad = false;

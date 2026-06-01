@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:better_express/translation/prompt.dart';
+import 'package:nativee/translation/prompt.dart';
 
 void main() {
   test('zh->en prompt mentions Chinese and English and includes text', () {

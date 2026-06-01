@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:better_express/translation/translator.dart';
-import 'package:better_express/translation/model_locator.dart';
+import 'package:nativee/translation/translator.dart';
+import 'package:nativee/translation/model_locator.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
