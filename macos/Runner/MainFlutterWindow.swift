@@ -26,7 +26,8 @@ class MainFlutterWindow: NSWindow {
       binaryMessenger: flutterViewController.engine.binaryMessenger)
     modelChannel.setMethodCallHandler { call, result in
       if call.method == "modelPath" {
-        result(Bundle.main.path(forResource: "qwen2.5-7b-instruct-q4_k_m", ofType: "gguf"))
+        // Split GGUF: return shard 1; llama.cpp auto-loads the rest from the same dir.
+        result(Bundle.main.path(forResource: "qwen2.5-7b-instruct-q4_k_m-00001-of-00002", ofType: "gguf"))
       } else {
         result(FlutterMethodNotImplemented)
       }

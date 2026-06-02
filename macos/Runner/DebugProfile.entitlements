@@ -2,11 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>com.apple.security.app-sandbox</key>
-	<true/>
+	<!-- DEV ONLY: sandbox relaxed so the app can dlopen the prebuilt dylib from
+	     ~/.pub-cache and read a --dart-define model path during local bring-up.
+	     Release.entitlements stays fully sandboxed; restore app-sandbox here
+	     once the dylib + model are embedded in the bundle. -->
 	<key>com.apple.security.cs.allow-jit</key>
-	<true/>
-	<key>com.apple.security.network.server</key>
 	<true/>
 </dict>
 </plist>
