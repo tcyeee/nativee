@@ -19,6 +19,7 @@ class SettingsPage extends StatefulWidget {
   final SettingsController controller;
   final ConnectionTester testConnection;
 
+  // ignore: prefer_const_constructors_in_immutables
   SettingsPage({super.key, required this.controller, ConnectionTester? testConnection})
       : testConnection = testConnection ?? testOnlineConnection;
 
@@ -174,7 +175,7 @@ class _SettingsPageState extends State<SettingsPage> {
             borderRadius: BorderRadius.circular(8),
             border: Border.all(color: _overlay),
           ),
-          child: Row(children: const [
+          child: const Row(children: [
             _Dot(_green),
             SizedBox(width: 8),
             Text('qwen2.5:7b', style: TextStyle(color: _text, fontWeight: FontWeight.w600)),
@@ -197,7 +198,7 @@ class _SettingsPageState extends State<SettingsPage> {
               borderRadius: BorderRadius.circular(8),
               border: Border.all(color: _overlay),
             ),
-            child: Row(children: const [
+            child: const Row(children: [
               Icon(Icons.download_outlined, color: _subtext, size: 18),
               SizedBox(width: 8),
               Text('下载其它模型', style: TextStyle(color: _subtext)),
