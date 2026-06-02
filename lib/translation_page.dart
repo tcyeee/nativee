@@ -1,7 +1,11 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'ollama_client.dart';
+import 'settings/app_settings.dart';
+import 'settings/settings_controller.dart';
+import 'settings/settings_page.dart';
+import 'translation/translator.dart';
+import 'translation/translator_factory.dart';
 
 const _bg = Color(0xFF1e1e2e);
 const _surface = Color(0xFF181825);
@@ -12,15 +16,26 @@ const _resultText = Color(0xFFa6e3a1);
 const _accent = Color(0xFF89b4fa);
 
 class TranslationPage extends StatefulWidget {
-  final OllamaClient? client;
-  const TranslationPage({super.key, this.client});
+  final SettingsController settings;
+  final TranslatorFactory factory;
+
+  /// 测试可直接注入一个 Translator,绕过工厂。
+  final Translator? translatorOverride;
+
+  const TranslationPage({
+    super.key,
+    required this.settings,
+    TranslatorFactory? factory,
+    this.translatorOverride,
+  }) : factory = factory ?? defaultTranslatorFactory;
 
   @override
   State<TranslationPage> createState() => _TranslationPageState();
 }
 
 class _TranslationPageState extends State<TranslationPage> {
-  late final OllamaClient _client;
+  late Translator _translator;
+  late AppSettings _builtFrom;
   final _inputController = TextEditingController();
 
   String _sourceLang = 'zh';
@@ -28,26 +43,67 @@ class _TranslationPageState extends State<TranslationPage> {
   String _result = '';
   String? _error;
   bool _isTranslating = false;
-  bool _isConnected = false;
   Timer? _debounce;
+  StreamSubscription<String>? _sub;
 
   static const _languages = {'zh': '🇨🇳 中文', 'en': '🇺🇸 English'};
 
   @override
   void initState() {
     super.initState();
-    _client = widget.client ?? OllamaClient();
-    _refreshConnection();
+    _builtFrom = widget.settings.value;
+    _translator = widget.translatorOverride ?? widget.factory(_builtFrom);
+    _translator.state.addListener(_onStateChanged);
+    _translator.ensureLoaded();
   }
 
-  Future<void> _refreshConnection() async {
-    final ok = await _client.isConnected();
-    if (mounted) setState(() => _isConnected = ok);
+  void _onStateChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openSettings() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => SettingsPage(controller: widget.settings)),
+    );
+    _onReturnFromSettings();
+  }
+
+  void _onReturnFromSettings() {
+    final next = widget.settings.value;
+    if (widget.translatorOverride != null || next == _builtFrom) {
+      setState(() {}); // 仅刷新状态栏/分隔线文案
+      return;
+    }
+    _sub?.cancel();
+    _translator.cancel();
+    _translator.state.removeListener(_onStateChanged);
+    _translator.dispose();
+    _builtFrom = next;
+    _translator = widget.factory(next);
+    _translator.state.addListener(_onStateChanged);
+    _translator.ensureLoaded();
+    setState(() {
+      _result = '';
+      _error = null;
+      _isTranslating = false;
+    });
+  }
+
+  ModelState get _modelState => _translator.state.value;
+
+  String get _modelLabel {
+    final s = widget.settings.value;
+    if (s.backend == TranslationBackend.online) {
+      return s.online.model.isEmpty ? '在线' : s.online.model;
+    }
+    return 'qwen2.5:7b';
   }
 
   void _onInputChanged(String value) {
     _debounce?.cancel();
     if (value.trim().isEmpty) {
+      _sub?.cancel();
+      _translator.cancel();
       setState(() {
         _result = '';
         _error = null;
@@ -55,39 +111,41 @@ class _TranslationPageState extends State<TranslationPage> {
       });
       return;
     }
+    if (_modelState != ModelState.ready) return;
     setState(() => _isTranslating = true);
-    _debounce = Timer(
-      const Duration(milliseconds: 800),
-      () => _translate(value),
+    _debounce = Timer(const Duration(milliseconds: 800), () => _startTranslation(value));
+  }
+
+  void _startTranslation(String text) {
+    _sub?.cancel();
+    _translator.cancel();
+    setState(() {
+      _result = '';
+      _error = null;
+      _isTranslating = true;
+    });
+    _sub = _translator.translate(text, _sourceLang, _targetLang).listen(
+      (chunk) {
+        if (mounted) setState(() => _result += chunk);
+      },
+      onError: (Object e) {
+        if (mounted) {
+          setState(() {
+            _error = e is TranslationException ? e.message : '翻译失败,请重试';
+            _isTranslating = false;
+          });
+        }
+      },
+      onDone: () {
+        if (mounted) setState(() => _isTranslating = false);
+      },
+      cancelOnError: true,
     );
   }
 
-  Future<void> _translate(String text) async {
-    setState(() {
-      _isTranslating = true;
-      _error = null;
-    });
-    try {
-      final result = await _client.translate(text, _sourceLang, _targetLang);
-      if (mounted) {
-        setState(() {
-          _result = result;
-          _isTranslating = false;
-          _isConnected = true;
-        });
-      }
-    } on OllamaException catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.message;
-          _isTranslating = false;
-          if (e.message.contains('未连接')) _isConnected = false;
-        });
-      }
-    }
-  }
-
   void _swapLanguages() {
+    _sub?.cancel();
+    _translator.cancel();
     setState(() {
       final tmp = _sourceLang;
       _sourceLang = _targetLang;
@@ -96,9 +154,9 @@ class _TranslationPageState extends State<TranslationPage> {
       _inputController.text = _result;
       _result = inputText;
     });
-    if (_inputController.text.isNotEmpty) {
+    if (_inputController.text.isNotEmpty && _modelState == ModelState.ready) {
       _debounce?.cancel();
-      _translate(_inputController.text);
+      _startTranslation(_inputController.text);
     }
   }
 
@@ -111,6 +169,8 @@ class _TranslationPageState extends State<TranslationPage> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _sub?.cancel();
+    _translator.state.removeListener(_onStateChanged);
     _inputController.dispose();
     super.dispose();
   }
@@ -150,7 +210,7 @@ class _TranslationPageState extends State<TranslationPage> {
                 readOnly: false,
               ),
             ),
-            _Divider(isTranslating: _isTranslating),
+            _Divider(isTranslating: _isTranslating, modelLabel: _modelLabel),
             Expanded(
               child: _ResultArea(
                 result: _result,
@@ -159,7 +219,22 @@ class _TranslationPageState extends State<TranslationPage> {
               ),
             ),
             const SizedBox(height: 12),
-            _StatusBar(isConnected: _isConnected),
+            Row(
+              children: [
+                Expanded(
+                  child: _StatusBar(
+                    backend: widget.settings.value.backend,
+                    online: widget.settings.value.online,
+                    modelState: _modelState,
+                  ),
+                ),
+                IconButton(
+                  key: const Key('openSettings'),
+                  icon: const Icon(Icons.settings_outlined, color: _subtext, size: 18),
+                  onPressed: _openSettings,
+                ),
+              ],
+            ),
           ],
         ),
       ),
@@ -315,7 +390,8 @@ class _TextArea extends StatelessWidget {
 
 class _Divider extends StatelessWidget {
   final bool isTranslating;
-  const _Divider({required this.isTranslating});
+  final String modelLabel;
+  const _Divider({required this.isTranslating, required this.modelLabel});
 
   @override
   Widget build(BuildContext context) {
@@ -329,11 +405,9 @@ class _Divider extends StatelessWidget {
               ? const SizedBox(
                   width: 12,
                   height: 12,
-                  child: CircularProgressIndicator(
-                      strokeWidth: 1.5, color: _accent),
+                  child: CircularProgressIndicator(strokeWidth: 1.5, color: _accent),
                 )
-              : const Text('qwen2.5:7b',
-                  style: TextStyle(color: _subtext, fontSize: 11)),
+              : Text(modelLabel, style: const TextStyle(color: _subtext, fontSize: 11)),
           const SizedBox(width: 8),
           const Expanded(child: Divider(color: _overlay)),
         ],
@@ -425,31 +499,39 @@ class _ResultArea extends StatelessWidget {
 }
 
 class _StatusBar extends StatelessWidget {
-  final bool isConnected;
-  const _StatusBar({required this.isConnected});
+  final TranslationBackend backend;
+  final OnlineConfig online;
+  final ModelState modelState;
+  const _StatusBar({required this.backend, required this.online, required this.modelState});
 
   @override
   Widget build(BuildContext context) {
+    final (Color color, String label) = _status();
     return Row(
       children: [
         Container(
           width: 8,
           height: 8,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: isConnected
-                ? const Color(0xFFa6e3a1)
-                : Colors.redAccent,
-          ),
+          decoration: BoxDecoration(shape: BoxShape.circle, color: color),
         ),
         const SizedBox(width: 6),
-        Text(
-          isConnected
-              ? 'ollama 已连接 · 输入后自动翻译'
-              : 'ollama 未连接，请先运行 ollama serve',
-          style: const TextStyle(color: _subtext, fontSize: 11),
-        ),
+        Expanded(child: Text(label, style: const TextStyle(color: _subtext, fontSize: 11))),
       ],
     );
+  }
+
+  (Color, String) _status() {
+    if (backend == TranslationBackend.online) {
+      return switch (modelState) {
+        ModelState.ready => (const Color(0xFFa6e3a1), '在线 · ${online.model}'),
+        ModelState.loading => (const Color(0xFFf9e2af), '连接中…'),
+        ModelState.error => (Colors.redAccent, '请在设置中配置 API Key'),
+      };
+    }
+    return switch (modelState) {
+      ModelState.ready => (const Color(0xFFa6e3a1), '本地 · qwen2.5:7b · 就绪'),
+      ModelState.loading => (const Color(0xFFf9e2af), '正在加载模型…'),
+      ModelState.error => (Colors.redAccent, '本地引擎尚未接入'),
+    };
   }
 }

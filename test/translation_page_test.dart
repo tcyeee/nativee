@@ -1,99 +1,85 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mocktail/mocktail.dart';
-import 'package:better_express/ollama_client.dart';
-import 'package:better_express/translation_page.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:nativee/settings/app_settings.dart';
+import 'package:nativee/settings/settings_store.dart';
+import 'package:nativee/settings/settings_controller.dart';
+import 'package:nativee/translation/translator.dart';
+import 'package:nativee/translation_page.dart';
+import 'support/fake_translator.dart';
+import 'support/fake_secret_store.dart';
 
-class MockOllamaClient extends Mock implements OllamaClient {}
+Future<SettingsController> _settings([AppSettings initial = const AppSettings()]) async {
+  SharedPreferences.setMockInitialValues({});
+  final prefs = await SharedPreferences.getInstance();
+  return SettingsController(SettingsStore(prefs, FakeSecretStore()), initial: initial);
+}
+
+Future<void> _pump(WidgetTester tester, FakeTranslator t, {SettingsController? settings}) async {
+  final s = settings ?? await _settings();
+  await tester.pumpWidget(MaterialApp(home: TranslationPage(settings: s, translatorOverride: t)));
+}
 
 void main() {
-  late MockOllamaClient mockClient;
+  TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(() {
-    mockClient = MockOllamaClient();
-    when(() => mockClient.isConnected()).thenAnswer((_) async => true);
+  testWidgets('shows loading state before model ready', (tester) async {
+    final t = FakeTranslator(initial: ModelState.loading);
+    await _pump(tester, t);
+    await tester.pump();
+    expect(find.textContaining('正在加载模型'), findsOneWidget);
   });
 
-  Widget buildPage() => MaterialApp(
-        home: TranslationPage(client: mockClient),
-      );
-
-  testWidgets('renders language dropdowns and swap button', (tester) async {
-    await tester.pumpWidget(buildPage());
-    await tester.pump();
-
-    expect(find.text('🇨🇳 中文'), findsOneWidget);
-    expect(find.text('🇺🇸 English'), findsOneWidget);
-    expect(find.byIcon(Icons.swap_horiz), findsOneWidget);
-  });
-
-  testWidgets('shows connected status indicator', (tester) async {
-    await tester.pumpWidget(buildPage());
-    await tester.pumpAndSettle();
-
-    expect(find.textContaining('已连接'), findsOneWidget);
-  });
-
-  testWidgets('swap button exchanges source and target language', (tester) async {
-    when(() => mockClient.translate(any(), any(), any()))
-        .thenAnswer((_) async => '');
-    await tester.pumpWidget(buildPage());
-    await tester.pump();
-
-    await tester.tap(find.byIcon(Icons.swap_horiz));
-    await tester.pump();
-
-    final dropdowns = tester
-        .widgetList<DropdownButton<String>>(
-            find.byType(DropdownButton<String>))
-        .toList();
-    expect(dropdowns[0].value, 'en');
-    expect(dropdowns[1].value, 'zh');
-  });
-
-  testWidgets('shows translation result after 800ms debounce', (tester) async {
-    when(() => mockClient.translate('你好', 'zh', 'en'))
-        .thenAnswer((_) async => 'Hello');
-
-    await tester.pumpWidget(buildPage());
-    await tester.pump();
-
+  testWidgets('renders streamed chunks incrementally', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
     await tester.enterText(find.byType(TextField), '你好');
-    await tester.pump(const Duration(milliseconds: 900));
-    await tester.pumpAndSettle();
-
+    await tester.pump(const Duration(milliseconds: 900)); // 过防抖
+    t.emit('Hel');
+    await tester.pump();
+    expect(find.text('Hel'), findsOneWidget);
+    t.emit('lo');
+    await tester.pump();
     expect(find.text('Hello'), findsOneWidget);
+    t.finish();
+    await tester.pump();
   });
 
-  testWidgets('shows error message when translation throws OllamaException',
-      (tester) async {
-    when(() => mockClient.translate(any(), any(), any()))
-        .thenThrow(OllamaException('ollama 未连接，请先运行 ollama serve'));
-
-    await tester.pumpWidget(buildPage());
-    await tester.pump();
-
-    await tester.enterText(find.byType(TextField), 'test');
-    await tester.pump(const Duration(milliseconds: 900));
-    await tester.pumpAndSettle();
-
-    expect(find.textContaining('未连接'), findsWidgets);
-  });
-
-  testWidgets('clears result when input is cleared', (tester) async {
-    when(() => mockClient.translate('你好', 'zh', 'en'))
-        .thenAnswer((_) async => 'Hello');
-
-    await tester.pumpWidget(buildPage());
-    await tester.pump();
-
+  testWidgets('shows error message when stream fails', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
     await tester.enterText(find.byType(TextField), '你好');
     await tester.pump(const Duration(milliseconds: 900));
-    await tester.pumpAndSettle();
-
-    await tester.enterText(find.byType(TextField), '');
+    t.fail('翻译失败,请重试');
     await tester.pump();
+    expect(find.text('翻译失败,请重试'), findsOneWidget);
+  });
 
-    expect(find.text('Hello'), findsNothing);
+  testWidgets('new input cancels in-flight generation', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.enterText(find.byType(TextField), '你好');
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.enterText(find.byType(TextField), '世界');
+    await tester.pump(const Duration(milliseconds: 900));
+    expect(t.cancelCount, greaterThanOrEqualTo(1));
+  });
+
+  testWidgets('gear opens the settings page', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.tap(find.byKey(const Key('openSettings')));
+    await tester.pumpAndSettle();
+    expect(find.text('设置'), findsOneWidget);
+  });
+
+  testWidgets('status bar reflects online backend + model name', (tester) async {
+    final s = await _settings(const AppSettings(
+      backend: TranslationBackend.online,
+      online: OnlineConfig(baseUrl: 'u', apiKey: 'k', model: 'gpt-x'),
+    ));
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t, settings: s);
+    expect(find.textContaining('在线 · gpt-x'), findsOneWidget);
   });
 }

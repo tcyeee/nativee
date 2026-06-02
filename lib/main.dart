@@ -1,12 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'settings/settings_controller.dart';
+import 'settings/settings_store.dart';
 import 'translation_page.dart';
 
-void main() {
-  runApp(const BetterExpressApp());
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  final prefs = await SharedPreferences.getInstance();
+  final store = SettingsStore(prefs, const KeychainSecretStore());
+  final settings = SettingsController(store);
+  await settings.load();
+
+  runApp(NativeeApp(settings: settings));
 }
 
-class BetterExpressApp extends StatelessWidget {
-  const BetterExpressApp({super.key});
+class NativeeApp extends StatelessWidget {
+  final SettingsController settings;
+  const NativeeApp({super.key, required this.settings});
 
   @override
   Widget build(BuildContext context) {
@@ -20,7 +31,7 @@ class BetterExpressApp extends StatelessWidget {
           primary: Color(0xFF89b4fa),
         ),
       ),
-      home: const TranslationPage(),
+      home: TranslationPage(settings: settings),
     );
   }
 }

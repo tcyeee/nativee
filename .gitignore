@@ -36,6 +36,9 @@ docs/
 /build/
 /coverage/
 
+# Bundled model (fetched at build time via scripts/fetch_model.sh)
+macos/Runner/Resources/*.gguf
+
 # Symbolication related
 app.*.symbols
 
