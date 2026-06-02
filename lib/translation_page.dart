@@ -1,8 +1,11 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'settings/app_settings.dart';
+import 'settings/settings_controller.dart';
+import 'settings/settings_page.dart';
 import 'translation/translator.dart';
+import 'translation/translator_factory.dart';
 
 const _bg = Color(0xFF1e1e2e);
 const _surface = Color(0xFF181825);
@@ -13,15 +16,26 @@ const _resultText = Color(0xFFa6e3a1);
 const _accent = Color(0xFF89b4fa);
 
 class TranslationPage extends StatefulWidget {
-  final Translator? translator;
-  const TranslationPage({super.key, this.translator});
+  final SettingsController settings;
+  final TranslatorFactory factory;
+
+  /// 测试可直接注入一个 Translator,绕过工厂。
+  final Translator? translatorOverride;
+
+  const TranslationPage({
+    super.key,
+    required this.settings,
+    TranslatorFactory? factory,
+    this.translatorOverride,
+  }) : factory = factory ?? defaultTranslatorFactory;
 
   @override
   State<TranslationPage> createState() => _TranslationPageState();
 }
 
 class _TranslationPageState extends State<TranslationPage> {
-  late final Translator _translator;
+  late Translator _translator;
+  late AppSettings _builtFrom;
   final _inputController = TextEditingController();
 
   String _sourceLang = 'zh';
@@ -37,8 +51,8 @@ class _TranslationPageState extends State<TranslationPage> {
   @override
   void initState() {
     super.initState();
-    // 没注入时用真实实现(后续任务接线);测试总是注入 FakeTranslator。
-    _translator = widget.translator ?? buildDefaultTranslator();
+    _builtFrom = widget.settings.value;
+    _translator = widget.translatorOverride ?? widget.factory(_builtFrom);
     _translator.state.addListener(_onStateChanged);
     _translator.ensureLoaded();
   }
@@ -47,7 +61,43 @@ class _TranslationPageState extends State<TranslationPage> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _openSettings() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => SettingsPage(controller: widget.settings)),
+    );
+    _onReturnFromSettings();
+  }
+
+  void _onReturnFromSettings() {
+    final next = widget.settings.value;
+    if (widget.translatorOverride != null || next == _builtFrom) {
+      setState(() {}); // 仅刷新状态栏/分隔线文案
+      return;
+    }
+    _sub?.cancel();
+    _translator.cancel();
+    _translator.state.removeListener(_onStateChanged);
+    _translator.dispose();
+    _builtFrom = next;
+    _translator = widget.factory(next);
+    _translator.state.addListener(_onStateChanged);
+    _translator.ensureLoaded();
+    setState(() {
+      _result = '';
+      _error = null;
+      _isTranslating = false;
+    });
+  }
+
   ModelState get _modelState => _translator.state.value;
+
+  String get _modelLabel {
+    final s = widget.settings.value;
+    if (s.backend == TranslationBackend.online) {
+      return s.online.model.isEmpty ? '在线' : s.online.model;
+    }
+    return 'qwen2.5:7b';
+  }
 
   void _onInputChanged(String value) {
     _debounce?.cancel();
@@ -160,7 +210,7 @@ class _TranslationPageState extends State<TranslationPage> {
                 readOnly: false,
               ),
             ),
-            _Divider(isTranslating: _isTranslating),
+            _Divider(isTranslating: _isTranslating, modelLabel: _modelLabel),
             Expanded(
               child: _ResultArea(
                 result: _result,
@@ -169,7 +219,22 @@ class _TranslationPageState extends State<TranslationPage> {
               ),
             ),
             const SizedBox(height: 12),
-            _StatusBar(modelState: _modelState),
+            Row(
+              children: [
+                Expanded(
+                  child: _StatusBar(
+                    backend: widget.settings.value.backend,
+                    online: widget.settings.value.online,
+                    modelState: _modelState,
+                  ),
+                ),
+                IconButton(
+                  key: const Key('openSettings'),
+                  icon: const Icon(Icons.settings_outlined, color: _subtext, size: 18),
+                  onPressed: _openSettings,
+                ),
+              ],
+            ),
           ],
         ),
       ),
@@ -325,7 +390,8 @@ class _TextArea extends StatelessWidget {
 
 class _Divider extends StatelessWidget {
   final bool isTranslating;
-  const _Divider({required this.isTranslating});
+  final String modelLabel;
+  const _Divider({required this.isTranslating, required this.modelLabel});
 
   @override
   Widget build(BuildContext context) {
@@ -339,11 +405,9 @@ class _Divider extends StatelessWidget {
               ? const SizedBox(
                   width: 12,
                   height: 12,
-                  child: CircularProgressIndicator(
-                      strokeWidth: 1.5, color: _accent),
+                  child: CircularProgressIndicator(strokeWidth: 1.5, color: _accent),
                 )
-              : const Text('qwen2.5:7b',
-                  style: TextStyle(color: _subtext, fontSize: 11)),
+              : Text(modelLabel, style: const TextStyle(color: _subtext, fontSize: 11)),
           const SizedBox(width: 8),
           const Expanded(child: Divider(color: _overlay)),
         ],
@@ -435,16 +499,14 @@ class _ResultArea extends StatelessWidget {
 }
 
 class _StatusBar extends StatelessWidget {
+  final TranslationBackend backend;
+  final OnlineConfig online;
   final ModelState modelState;
-  const _StatusBar({required this.modelState});
+  const _StatusBar({required this.backend, required this.online, required this.modelState});
 
   @override
   Widget build(BuildContext context) {
-    final (Color color, String label) = switch (modelState) {
-      ModelState.ready => (const Color(0xFFa6e3a1), '模型就绪 · 输入后自动翻译'),
-      ModelState.loading => (const Color(0xFFf9e2af), '正在加载模型…'),
-      ModelState.error => (Colors.redAccent, '模型加载失败'),
-    };
+    final (Color color, String label) = _status();
     return Row(
       children: [
         Container(
@@ -453,26 +515,23 @@ class _StatusBar extends StatelessWidget {
           decoration: BoxDecoration(shape: BoxShape.circle, color: color),
         ),
         const SizedBox(width: 6),
-        Text(label, style: const TextStyle(color: _subtext, fontSize: 11)),
+        Expanded(child: Text(label, style: const TextStyle(color: _subtext, fontSize: 11))),
       ],
     );
   }
-}
 
-// 临时占位:后续任务替换为真实的 LlamaTranslator。
-Translator buildDefaultTranslator() => _UnavailableTranslator();
-
-class _UnavailableTranslator implements Translator {
-  final _state = ValueNotifier(ModelState.error);
-  @override
-  ValueListenable<ModelState> get state => _state;
-  @override
-  Future<void> ensureLoaded() async {}
-  @override
-  Stream<String> translate(String t, String f, String to) =>
-      Stream.error(TranslationException('推理引擎尚未接入'));
-  @override
-  void cancel() {}
-  @override
-  void dispose() => _state.dispose();
+  (Color, String) _status() {
+    if (backend == TranslationBackend.online) {
+      return switch (modelState) {
+        ModelState.ready => (const Color(0xFFa6e3a1), '在线 · ${online.model}'),
+        ModelState.loading => (const Color(0xFFf9e2af), '连接中…'),
+        ModelState.error => (Colors.redAccent, '请在设置中配置 API Key'),
+      };
+    }
+    return switch (modelState) {
+      ModelState.ready => (const Color(0xFFa6e3a1), '本地 · qwen2.5:7b · 就绪'),
+      ModelState.loading => (const Color(0xFFf9e2af), '正在加载模型…'),
+      ModelState.error => (Colors.redAccent, '本地引擎尚未接入'),
+    };
+  }
 }
