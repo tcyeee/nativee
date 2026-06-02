@@ -61,7 +61,9 @@ class ApiTranslator implements Translator {
     }
 
     if (resp.statusCode != 200) {
-      await resp.stream.drain<void>();
+      try {
+        await resp.stream.drain<void>();
+      } catch (_) {}
       _fail(out, apiErrorMessage(resp.statusCode));
       return;
     }
@@ -72,8 +74,12 @@ class ApiTranslator implements Translator {
         final delta = _contentDelta(line);
         if (delta != null) out.add(delta);
       },
-      onError: (Object _) => _fail(out, '网络错误,请检查连接'),
+      onError: (Object _) {
+        _sub = null;
+        _fail(out, '网络错误,请检查连接');
+      },
       onDone: () {
+        _sub = null;
         if (_out == out && !out.isClosed) out.close();
       },
       cancelOnError: true,
