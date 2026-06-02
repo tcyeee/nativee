@@ -6,6 +6,8 @@
 	     ~/.pub-cache and read a --dart-define model path during local bring-up.
 	     Release.entitlements stays fully sandboxed; restore app-sandbox here
 	     once the dylib + model are embedded in the bundle. -->
+	<key>com.apple.security.network.client</key>
+	<true/>
 	<key>com.apple.security.cs.allow-jit</key>
 	<true/>
 </dict>
