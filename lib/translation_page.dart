@@ -124,7 +124,7 @@ class _TranslationPageState extends State<TranslationPage> {
       _error = null;
       _isTranslating = true;
     });
-    _sub = _translator.translate(text, _sourceLang, _targetLang).listen(
+    _sub = _translator.translate(text).listen(
       (chunk) {
         if (mounted) setState(() => _result += chunk);
       },

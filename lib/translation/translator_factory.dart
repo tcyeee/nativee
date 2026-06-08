@@ -31,7 +31,7 @@ class UnavailableTranslator implements Translator {
   @override
   Future<void> ensureLoaded() async {}
   @override
-  Stream<String> translate(String text, String from, String to) =>
+  Stream<String> translate(String text) =>
       Stream<String>.error(TranslationException(_message));
   @override
   void cancel() {}

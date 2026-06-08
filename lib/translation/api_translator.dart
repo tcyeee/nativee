@@ -30,7 +30,7 @@ class ApiTranslator implements Translator {
   }
 
   @override
-  Stream<String> translate(String text, String from, String to) {
+  Stream<String> translate(String text) {
     if (text.trim().isEmpty) return const Stream<String>.empty();
     if (!_config.isComplete) {
       return Stream<String>.error(TranslationException('请在设置中配置在线 API'));
@@ -38,11 +38,11 @@ class ApiTranslator implements Translator {
     _cleanup();
     final out = StreamController<String>();
     _out = out;
-    _send(text, from, to, out);
+    _send(text, out);
     return out.stream;
   }
 
-  Future<void> _send(String text, String from, String to, StreamController<String> out) async {
+  Future<void> _send(String text, StreamController<String> out) async {
     http.StreamedResponse resp;
     try {
       final req = http.Request('POST', Uri.parse('${_config.baseUrl}/chat/completions'))
@@ -51,7 +51,7 @@ class ApiTranslator implements Translator {
         ..headers['Accept'] = 'text/event-stream'
         ..body = jsonEncode({
           'model': _config.model,
-          'messages': [for (final m in buildTranslationMessages(text, from, to)) m.toJson()],
+          'messages': [for (final m in buildTranslationMessages(text)) m.toJson()],
           'stream': true,
         });
       resp = await _client.send(req);

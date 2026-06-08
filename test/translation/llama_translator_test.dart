@@ -55,7 +55,7 @@ void main() {
 
   test('translate streams engine chunks through', () async {
     await translator.ensureLoaded();
-    final chunks = translator.translate('你好', 'zh', 'en').toList();
+    final chunks = translator.translate('你好').toList();
     engine.controller.add('Hel');
     engine.controller.add('lo');
     await engine.controller.close();
@@ -64,13 +64,13 @@ void main() {
 
   test('translate on blank text yields nothing and does not hit engine', () async {
     await translator.ensureLoaded();
-    final chunks = await translator.translate('   ', 'zh', 'en').toList();
+    final chunks = await translator.translate('   ').toList();
     expect(chunks, isEmpty);
   });
 
   test('cancel forwards to engine', () async {
     await translator.ensureLoaded();
-    translator.translate('你好', 'zh', 'en').listen((_) {});
+    translator.translate('你好').listen((_) {});
     translator.cancel();
     expect(engine.cancelled, true);
   });

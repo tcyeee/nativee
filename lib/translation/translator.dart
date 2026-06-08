@@ -17,9 +17,10 @@ abstract class Translator {
   /// 启动时调用,异步加载模型。失败时把 state 置 error。
   Future<void> ensureLoaded();
 
-  /// 流式翻译:增量 yield 文本片段(UI 累加显示)。
+  /// 流式翻译:自动检测输入语言(中文→英文;英文→雅思优化)。
+  /// 增量 yield 文本片段(UI 累加显示)。
   /// 出错时流以 [TranslationException] 结束;取消不算错误(流正常结束)。
-  Stream<String> translate(String text, String from, String to);
+  Stream<String> translate(String text);
 
   /// 取消在途生成。
   void cancel();

@@ -22,7 +22,7 @@ void main() {
           '[DONE]',
         ]));
     final t = ApiTranslator(config: _cfg, client: client);
-    expect(await t.translate('你好', 'zh', 'en').toList(), ['Hel', 'lo']);
+    expect(await t.translate('你好').toList(), ['Hel', 'lo']);
   });
 
   test('builds correct request (url, auth, body)', () async {
@@ -33,7 +33,7 @@ void main() {
       capturedBody = await body.bytesToString();
       return _sse(['[DONE]']);
     });
-    await ApiTranslator(config: _cfg, client: client).translate('你好', 'zh', 'en').toList();
+    await ApiTranslator(config: _cfg, client: client).translate('你好').toList();
     expect(captured.url.toString(), 'https://api.test/v1/chat/completions');
     expect(captured.headers['Authorization'], 'Bearer sk-abc');
     final json = jsonDecode(capturedBody) as Map<String, dynamic>;
@@ -46,19 +46,19 @@ void main() {
     final client = MockClient.streaming(
         (req, body) async => http.StreamedResponse(Stream.value(utf8.encode('{"error":1}')), 401));
     final t = ApiTranslator(config: _cfg, client: client);
-    expect(t.translate('你好', 'zh', 'en'), emitsError(isA<TranslationException>()));
+    expect(t.translate('你好'), emitsError(isA<TranslationException>()));
   });
 
   test('blank text yields nothing', () async {
     final t = ApiTranslator(config: _cfg, client: MockClient.streaming((r, b) async => _sse(['[DONE]'])));
-    expect(await t.translate('   ', 'zh', 'en').toList(), isEmpty);
+    expect(await t.translate('   ').toList(), isEmpty);
   });
 
   test('incomplete config: ensureLoaded -> error, translate -> error', () async {
     final t = ApiTranslator(config: const OnlineConfig());
     await t.ensureLoaded();
     expect(t.state.value, ModelState.error);
-    expect(t.translate('你好', 'zh', 'en'), emitsError(isA<TranslationException>()));
+    expect(t.translate('你好'), emitsError(isA<TranslationException>()));
   });
 
   test('complete config: ensureLoaded -> ready', () async {
@@ -72,7 +72,7 @@ void main() {
     final client = MockClient.streaming((req, b) async => http.StreamedResponse(body.stream, 200));
     final t = ApiTranslator(config: _cfg, client: client);
     final got = <String>[];
-    t.translate('你好', 'zh', 'en').listen(got.add);
+    t.translate('你好').listen(got.add);
     body.add(utf8.encode('data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n'));
     await pumpEventQueue();
     t.cancel();

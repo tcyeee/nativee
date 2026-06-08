@@ -23,7 +23,7 @@ void main() {
   test('UnavailableTranslator: error state, translate errors', () {
     final t = UnavailableTranslator('尚未接入');
     expect(t.state.value, ModelState.error);
-    expect(t.translate('x', 'zh', 'en'), emitsError(isA<TranslationException>()));
+    expect(t.translate('x'), emitsError(isA<TranslationException>()));
     t.dispose();
   });
 }

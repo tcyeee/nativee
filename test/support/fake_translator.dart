@@ -20,7 +20,7 @@ class FakeTranslator implements Translator {
   Future<void> ensureLoaded() async {}
 
   @override
-  Stream<String> translate(String text, String from, String to) {
+  Stream<String> translate(String text) {
     _current = StreamController<String>();
     return _current!.stream;
   }

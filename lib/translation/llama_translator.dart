@@ -32,9 +32,9 @@ class LlamaTranslator implements Translator {
   }
 
   @override
-  Stream<String> translate(String text, String from, String to) {
+  Stream<String> translate(String text) {
     if (text.trim().isEmpty) return const Stream<String>.empty();
-    return _engine.generate(buildTranslationPrompt(text, from, to));
+    return _engine.generate(buildTranslationPrompt(text));
   }
 
   @override
