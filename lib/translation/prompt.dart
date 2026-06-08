@@ -1,4 +1,5 @@
 /// 检测文本主要语言:汉字数 > 拉丁字母数 视为中文(多数字符为准)。
+/// 汉字范围:CJK 统一表意文字基本区 U+4E00–U+9FFF([一-鿿])。
 bool detectIsChinese(String text) {
   final cjk = RegExp(r'[一-鿿]').allMatches(text).length;
   final latin = RegExp(r'[A-Za-z]').allMatches(text).length;
@@ -37,7 +38,7 @@ class ChatMessage {
 }
 
 /// 把翻译意图构造成 chat 消息:system 给指令,user 给原文。
-/// 文案与 [buildTranslationPrompt] 保持一致。
+/// 指令从共享常量 [_zhToEnInstruction] / [_ieltsInstruction] 派发,与 [buildTranslationPrompt] 同源。
 List<ChatMessage> buildTranslationMessages(String text) {
   final system = detectIsChinese(text) ? _zhToEnInstruction : _ieltsInstruction;
   return [ChatMessage('system', system), ChatMessage('user', text)];
