@@ -82,4 +82,13 @@ void main() {
     await _pump(tester, t, settings: s);
     expect(find.textContaining('在线 · gpt-x'), findsOneWidget);
   });
+
+  testWidgets('no language toggle; shows auto-detect hint', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.pump();
+    expect(find.byIcon(Icons.swap_horiz), findsNothing);
+    expect(find.byType(DropdownButton<String>), findsNothing);
+    expect(find.textContaining('自动检测'), findsOneWidget);
+  });
 }

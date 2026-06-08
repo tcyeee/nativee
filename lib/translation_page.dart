@@ -38,15 +38,11 @@ class _TranslationPageState extends State<TranslationPage> {
   late AppSettings _builtFrom;
   final _inputController = TextEditingController();
 
-  String _sourceLang = 'zh';
-  String _targetLang = 'en';
   String _result = '';
   String? _error;
   bool _isTranslating = false;
   Timer? _debounce;
   StreamSubscription<String>? _sub;
-
-  static const _languages = {'zh': '🇨🇳 中文', 'en': '🇺🇸 English'};
 
   @override
   void initState() {
@@ -143,23 +139,6 @@ class _TranslationPageState extends State<TranslationPage> {
     );
   }
 
-  void _swapLanguages() {
-    _sub?.cancel();
-    _translator.cancel();
-    setState(() {
-      final tmp = _sourceLang;
-      _sourceLang = _targetLang;
-      _targetLang = tmp;
-      final inputText = _inputController.text;
-      _inputController.text = _result;
-      _result = inputText;
-    });
-    if (_inputController.text.isNotEmpty && _modelState == ModelState.ready) {
-      _debounce?.cancel();
-      _startTranslation(_inputController.text);
-    }
-  }
-
   void _copyResult() {
     if (_result.isNotEmpty) {
       Clipboard.setData(ClipboardData(text: _result));
@@ -184,21 +163,13 @@ class _TranslationPageState extends State<TranslationPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _LanguageRow(
-              sourceLang: _sourceLang,
-              targetLang: _targetLang,
-              languages: _languages,
-              onSourceChanged: (v) {
-                if (v != null && v != _targetLang) {
-                  setState(() => _sourceLang = v);
-                }
-              },
-              onTargetChanged: (v) {
-                if (v != null && v != _sourceLang) {
-                  setState(() => _targetLang = v);
-                }
-              },
-              onSwap: _swapLanguages,
+            const Row(
+              children: [
+                Icon(Icons.translate, color: _subtext, size: 14),
+                SizedBox(width: 6),
+                Text('自动检测语言 · 中→英 / 英文给出雅思优化建议',
+                    style: TextStyle(color: _subtext, fontSize: 12)),
+              ],
             ),
             const SizedBox(height: 16),
             Expanded(
@@ -236,84 +207,6 @@ class _TranslationPageState extends State<TranslationPage> {
               ],
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _LanguageRow extends StatelessWidget {
-  final String sourceLang;
-  final String targetLang;
-  final Map<String, String> languages;
-  final ValueChanged<String?> onSourceChanged;
-  final ValueChanged<String?> onTargetChanged;
-  final VoidCallback onSwap;
-
-  const _LanguageRow({
-    required this.sourceLang,
-    required this.targetLang,
-    required this.languages,
-    required this.onSourceChanged,
-    required this.onTargetChanged,
-    required this.onSwap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(child: _LangDropdown(value: sourceLang, languages: languages, onChanged: onSourceChanged)),
-        const SizedBox(width: 12),
-        InkWell(
-          onTap: onSwap,
-          borderRadius: BorderRadius.circular(6),
-          child: Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: _overlay,
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: const Icon(Icons.swap_horiz, color: _accent, size: 20),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(child: _LangDropdown(value: targetLang, languages: languages, onChanged: onTargetChanged)),
-      ],
-    );
-  }
-}
-
-class _LangDropdown extends StatelessWidget {
-  final String value;
-  final Map<String, String> languages;
-  final ValueChanged<String?> onChanged;
-
-  const _LangDropdown({
-    required this.value,
-    required this.languages,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: _overlay),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: value,
-          dropdownColor: _surface,
-          style: const TextStyle(color: _text, fontSize: 14),
-          icon: const Icon(Icons.arrow_drop_down, color: _subtext),
-          onChanged: onChanged,
-          items: languages.entries
-              .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
-              .toList(),
         ),
       ),
     );
