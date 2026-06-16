@@ -7,6 +7,8 @@ class FakeTranslator implements Translator {
   final ValueNotifier<ModelState> _state;
   StreamController<String>? _current;
   int cancelCount = 0;
+  int translateCount = 0;
+  String? lastText;
 
   FakeTranslator({ModelState initial = ModelState.ready})
       : _state = ValueNotifier(initial);
@@ -21,6 +23,8 @@ class FakeTranslator implements Translator {
 
   @override
   Stream<String> translate(String text) {
+    translateCount++;
+    lastText = text;
     _current = StreamController<String>();
     return _current!.stream;
   }

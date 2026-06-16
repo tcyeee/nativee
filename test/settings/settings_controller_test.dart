@@ -18,8 +18,8 @@ void main() {
     final c = await build();
     var n = 0;
     c.addListener(() => n++);
-    c.update(c.value.copyWith(backend: TranslationBackend.online));
-    expect(c.value.backend, TranslationBackend.online);
+    c.update(c.value.copyWith(provider: ApiProvider.openai));
+    expect(c.value.provider, ApiProvider.openai);
     expect(n, 1);
   });
 
@@ -35,14 +35,12 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final store = SettingsStore(prefs, FakeSecretStore());
     final c = await build(store);
-    c.update(const AppSettings(
-      backend: TranslationBackend.online,
-      online: OnlineConfig(baseUrl: 'u', apiKey: 'k', model: 'm'),
-    ));
+    c.update(AppSettings.online(
+        provider: ApiProvider.custom, baseUrl: 'u', apiKey: 'k', model: 'm'));
     await c.persist();
     final c2 = SettingsController(store);
     await c2.load();
-    expect(c2.value.backend, TranslationBackend.online);
+    expect(c2.value.provider, ApiProvider.custom);
     expect(c2.value.online.apiKey, 'k');
   });
 }

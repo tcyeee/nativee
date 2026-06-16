@@ -27,17 +27,3 @@ abstract class Translator {
 
   void dispose();
 }
-
-/// 隔离第三方推理库的极小端口。唯一的实现 FllamaEngine 触碰 fllama。
-abstract class LlamaEngine {
-  /// 从绝对路径加载 GGUF;失败抛 [TranslationException]。
-  Future<void> load(String modelPath);
-
-  /// 对 prompt 流式生成,增量 yield token 文本。出错抛 [TranslationException]。
-  Stream<String> generate(String prompt);
-
-  /// 取消当前 generate。
-  void cancel();
-
-  void dispose();
-}

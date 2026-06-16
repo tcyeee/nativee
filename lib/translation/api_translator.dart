@@ -141,6 +141,34 @@ String apiErrorMessage(int status) {
   }
 }
 
+/// 拉取供应商的可用模型列表(OpenAI 兼容 `GET /models`)。
+/// 失败(网络错误 / 非 200 / 格式异常)一律返回空列表,由调用方回退到内置预设。
+Future<List<String>> fetchOnlineModels(
+  OnlineConfig config, {
+  http.Client? client,
+}) async {
+  if (config.baseUrl.isEmpty || config.apiKey.isEmpty) return const [];
+  final c = client ?? http.Client();
+  try {
+    final resp = await c.get(
+      Uri.parse('${config.baseUrl}/models'),
+      headers: {'Authorization': 'Bearer ${config.apiKey}'},
+    );
+    if (resp.statusCode != 200) return const [];
+    final json = jsonDecode(resp.body) as Map<String, dynamic>;
+    final data = json['data'] as List<dynamic>?;
+    if (data == null) return const [];
+    return [
+      for (final m in data)
+        if (m is Map<String, dynamic> && m['id'] is String) m['id'] as String,
+    ];
+  } catch (_) {
+    return const [];
+  } finally {
+    if (client == null) c.close();
+  }
+}
+
 /// "测试连接":发一次非流式最小请求验证配置。
 Future<({bool ok, String message})> testOnlineConnection(
   OnlineConfig config, {

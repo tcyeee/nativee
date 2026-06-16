@@ -4,16 +4,9 @@ import 'package:flutter/services.dart';
 import 'settings/app_settings.dart';
 import 'settings/settings_controller.dart';
 import 'settings/settings_page.dart';
+import 'theme/app_theme.dart';
 import 'translation/translator.dart';
 import 'translation/translator_factory.dart';
-
-const _bg = Color(0xFF1e1e2e);
-const _surface = Color(0xFF181825);
-const _overlay = Color(0xFF313244);
-const _text = Color(0xFFcdd6f4);
-const _subtext = Color(0xFF6c7086);
-const _resultText = Color(0xFFa6e3a1);
-const _accent = Color(0xFF89b4fa);
 
 class TranslationPage extends StatefulWidget {
   final SettingsController settings;
@@ -33,16 +26,22 @@ class TranslationPage extends StatefulWidget {
   State<TranslationPage> createState() => _TranslationPageState();
 }
 
+/// ⌘+↵ 提交后的短暂反馈:成功送出 / 被拒(空输入、模型未就绪)。
+enum _SubmitFeedback { none, sent, emptyInput, notReady }
+
 class _TranslationPageState extends State<TranslationPage> {
   late Translator _translator;
   late AppSettings _builtFrom;
   final _inputController = TextEditingController();
+  final _inputFocus = FocusNode();
 
   String _result = '';
   String? _error;
   bool _isTranslating = false;
-  Timer? _debounce;
   StreamSubscription<String>? _sub;
+
+  _SubmitFeedback _feedback = _SubmitFeedback.none;
+  Timer? _feedbackTimer;
 
   @override
   void initState() {
@@ -58,9 +57,13 @@ class _TranslationPageState extends State<TranslationPage> {
   }
 
   Future<void> _openSettings() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => SettingsPage(controller: widget.settings)),
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierColor: Colors.black54,
+      builder: (_) => SettingsPage(controller: widget.settings),
     );
+    await widget.settings.persist();
     _onReturnFromSettings();
   }
 
@@ -87,16 +90,7 @@ class _TranslationPageState extends State<TranslationPage> {
 
   ModelState get _modelState => _translator.state.value;
 
-  String get _modelLabel {
-    final s = widget.settings.value;
-    if (s.backend == TranslationBackend.online) {
-      return s.online.model.isEmpty ? '在线' : s.online.model;
-    }
-    return 'qwen2.5:7b';
-  }
-
   void _onInputChanged(String value) {
-    _debounce?.cancel();
     if (value.trim().isEmpty) {
       _sub?.cancel();
       _translator.cancel();
@@ -107,9 +101,31 @@ class _TranslationPageState extends State<TranslationPage> {
       });
       return;
     }
-    if (_modelState != ModelState.ready) return;
-    setState(() => _isTranslating = true);
-    _debounce = Timer(const Duration(milliseconds: 800), () => _startTranslation(value));
+    setState(() {}); // 刷新字符计数
+  }
+
+  /// ⌘+Return 触发:翻译当前输入框内容。无论成功与否都给一次短暂反馈。
+  void _onSubmit() {
+    final text = _inputController.text;
+    if (text.trim().isEmpty) {
+      _flashFeedback(_SubmitFeedback.emptyInput);
+      return;
+    }
+    if (_modelState != ModelState.ready) {
+      _flashFeedback(_SubmitFeedback.notReady);
+      return;
+    }
+    _flashFeedback(_SubmitFeedback.sent);
+    _startTranslation(text);
+  }
+
+  /// 设置反馈状态并在 ~1.1s 后自动归零(边框淡回、提示恢复)。
+  void _flashFeedback(_SubmitFeedback f) {
+    _feedbackTimer?.cancel();
+    setState(() => _feedback = f);
+    _feedbackTimer = Timer(const Duration(milliseconds: 1100), () {
+      if (mounted) setState(() => _feedback = _SubmitFeedback.none);
+    });
   }
 
   void _startTranslation(String text) {
@@ -139,69 +155,56 @@ class _TranslationPageState extends State<TranslationPage> {
     );
   }
 
-  void _copyResult() {
-    if (_result.isNotEmpty) {
-      Clipboard.setData(ClipboardData(text: _result));
-    }
-  }
-
   @override
   void dispose() {
-    _debounce?.cancel();
+    _feedbackTimer?.cancel();
     _sub?.cancel();
     _translator.state.removeListener(_onStateChanged);
+    _inputFocus.dispose();
     _inputController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final c = AppColors.of(context);
     return Scaffold(
-      backgroundColor: _bg,
+      backgroundColor: c.bg,
       body: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Row(
-              children: [
-                Icon(Icons.translate, color: _subtext, size: 14),
-                SizedBox(width: 6),
-                Text('自动检测语言 · 中→英 / 英文给出雅思优化建议',
-                    style: TextStyle(color: _subtext, fontSize: 12)),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Expanded(
-              child: _TextArea(
-                label: '输入',
-                controller: _inputController,
-                onChanged: _onInputChanged,
-                hint: '在这里输入需要翻译的文字...',
-                readOnly: false,
-              ),
-            ),
-            _Divider(isTranslating: _isTranslating, modelLabel: _modelLabel),
             Expanded(
               child: _ResultArea(
                 result: _result,
                 error: _error,
-                onCopy: _copyResult,
+                isTranslating: _isTranslating,
               ),
+            ),
+            const SizedBox(height: 12),
+            _TextArea(
+              label: '输入',
+              controller: _inputController,
+              focusNode: _inputFocus,
+              onChanged: _onInputChanged,
+              onSubmit: _onSubmit,
+              hint: '在这里输入需要翻译的文字...',
+              feedback: _feedback,
+              maxHeight: MediaQuery.of(context).size.height * 0.3,
             ),
             const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(
                   child: _StatusBar(
-                    backend: widget.settings.value.backend,
                     online: widget.settings.value.online,
                     modelState: _modelState,
                   ),
                 ),
                 IconButton(
                   key: const Key('openSettings'),
-                  icon: const Icon(Icons.settings_outlined, color: _subtext, size: 18),
+                  icon: Icon(Icons.settings_outlined, color: c.subtext, size: 18),
                   onPressed: _openSettings,
                 ),
               ],
@@ -216,64 +219,84 @@ class _TranslationPageState extends State<TranslationPage> {
 class _TextArea extends StatelessWidget {
   final String label;
   final TextEditingController controller;
+  final FocusNode focusNode;
   final ValueChanged<String> onChanged;
+  final VoidCallback onSubmit;
   final String hint;
-  final bool readOnly;
+  final _SubmitFeedback feedback;
+
+  /// 输入框默认 3 行,随内容增高,至多 [maxHeight](约 30vh)后内部滚动。
+  final double maxHeight;
 
   const _TextArea({
     required this.label,
     required this.controller,
+    required this.focusNode,
     required this.onChanged,
+    required this.onSubmit,
     required this.hint,
-    required this.readOnly,
+    required this.feedback,
+    required this.maxHeight,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final c = AppColors.of(context);
+    final borderColor = switch (feedback) {
+      _SubmitFeedback.sent => c.accent,
+      _SubmitFeedback.emptyInput || _SubmitFeedback.notReady => c.red,
+      _SubmitFeedback.none => c.overlay,
+    };
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 250),
       decoration: BoxDecoration(
-        color: _surface,
+        color: c.surface,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: _overlay),
+        border: Border.all(color: borderColor),
       ),
       padding: const EdgeInsets.all(14),
-      child: Stack(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label,
-                  style: const TextStyle(
-                      color: _subtext, fontSize: 11, letterSpacing: 0.8)),
-              const SizedBox(height: 8),
-              Expanded(
-                child: TextField(
-                  controller: controller,
-                  onChanged: onChanged,
-                  maxLength: 2000,
-                  maxLines: null,
-                  expands: true,
-                  readOnly: readOnly,
-                  style: const TextStyle(
-                      color: _text, fontSize: 15, height: 1.6),
-                  decoration: InputDecoration(
-                    border: InputBorder.none,
-                    hintText: hint,
-                    hintStyle: const TextStyle(
-                        color: _subtext, fontStyle: FontStyle.italic),
-                    counterText: '',
-                  ),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.enter, meta: true): onSubmit,
+              },
+              child: TextField(
+                controller: controller,
+                focusNode: focusNode,
+                onChanged: onChanged,
+                maxLength: 2000,
+                minLines: 3,
+                maxLines: null,
+                style: TextStyle(color: c.text, fontSize: 15, height: 1.6),
+                decoration: InputDecoration(
+                  isDense: true,
+                  border: InputBorder.none,
+                  hintText: hint,
+                  hintStyle: TextStyle(color: c.subtext, fontStyle: FontStyle.italic),
+                  counterText: '',
                 ),
               ),
-            ],
-          ),
-          Positioned(
-            bottom: 0,
-            right: 0,
-            child: Text(
-              '${controller.text.length} / 2000',
-              style: const TextStyle(color: _subtext, fontSize: 11),
             ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              const Spacer(),
+              Text(label,
+                  style: TextStyle(color: c.subtext, fontSize: 11, letterSpacing: 0.8)),
+              const SizedBox(width: 10),
+              Text(
+                '${controller.text.length} / 2000',
+                style: TextStyle(color: c.subtext, fontSize: 11),
+              ),
+              const SizedBox(width: 10),
+              _FeedbackOrHint(feedback: feedback),
+            ],
           ),
         ],
       ),
@@ -281,30 +304,47 @@ class _TextArea extends StatelessWidget {
   }
 }
 
-class _Divider extends StatelessWidget {
-  final bool isTranslating;
-  final String modelLabel;
-  const _Divider({required this.isTranslating, required this.modelLabel});
+/// 输入区右下角:平时显示快捷键提示,⌘+↵ 后短暂显示提交反馈。
+class _FeedbackOrHint extends StatelessWidget {
+  final _SubmitFeedback feedback;
+  const _FeedbackOrHint({required this.feedback});
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        children: [
-          const Expanded(child: Divider(color: _overlay)),
-          const SizedBox(width: 8),
-          isTranslating
-              ? const SizedBox(
-                  width: 12,
-                  height: 12,
-                  child: CircularProgressIndicator(strokeWidth: 1.5, color: _accent),
-                )
-              : Text(modelLabel, style: const TextStyle(color: _subtext, fontSize: 11)),
-          const SizedBox(width: 8),
-          const Expanded(child: Divider(color: _overlay)),
-        ],
-      ),
+    final c = AppColors.of(context);
+    final (Color color, String text)? msg = switch (feedback) {
+      _SubmitFeedback.sent => (c.green, '已发送 ✓'),
+      _SubmitFeedback.emptyInput => (c.red, '请输入文字'),
+      _SubmitFeedback.notReady => (c.red, '模型未就绪'),
+      _SubmitFeedback.none => null,
+    };
+    if (msg == null) return _ShortcutHint(color: c.subtext);
+    return Text(
+      msg.$2,
+      style: TextStyle(color: msg.$1, fontSize: 11, fontWeight: FontWeight.w600),
+    );
+  }
+}
+
+/// 输入区右下角的「⌘ + ↵ 翻译」提示。
+class _ShortcutHint extends StatelessWidget {
+  final Color color;
+  const _ShortcutHint({required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text('⌘ + ↵',
+            style: TextStyle(
+              color: color,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            )),
+        const SizedBox(width: 4),
+        Text('翻译', style: TextStyle(color: color, fontSize: 11)),
+      ],
     );
   }
 }
@@ -312,79 +352,53 @@ class _Divider extends StatelessWidget {
 class _ResultArea extends StatelessWidget {
   final String result;
   final String? error;
-  final VoidCallback onCopy;
+  final bool isTranslating;
 
   const _ResultArea({
     required this.result,
     required this.error,
-    required this.onCopy,
+    required this.isTranslating,
   });
 
   @override
   Widget build(BuildContext context) {
+    final c = AppColors.of(context);
     final hasError = error != null;
     final isEmpty = result.isEmpty && !hasError;
 
-    return Container(
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: hasError ? Colors.redAccent.withValues(alpha: 0.5) : _overlay,
-        ),
-      ),
-      padding: const EdgeInsets.all(14),
-      child: Stack(
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          Row(
             children: [
-              const Text('翻译结果',
-                  style: TextStyle(
-                      color: _subtext, fontSize: 11, letterSpacing: 0.8)),
-              const SizedBox(height: 8),
-              Expanded(
-                child: SingleChildScrollView(
-                  child: Text(
-                    hasError ? error! : (isEmpty ? '翻译结果将在这里显示...' : result),
-                    style: TextStyle(
-                      color: hasError
-                          ? Colors.redAccent
-                          : (isEmpty ? _subtext : _resultText),
-                      fontSize: 15,
-                      height: 1.6,
-                      fontStyle: isEmpty ? FontStyle.italic : FontStyle.normal,
-                    ),
-                  ),
+              Text('翻译结果',
+                  style: TextStyle(color: c.subtext, fontSize: 11, letterSpacing: 0.8)),
+              if (isTranslating) ...[
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 12,
+                  height: 12,
+                  child: CircularProgressIndicator(strokeWidth: 1.5, color: c.accent),
                 ),
-              ),
+              ],
             ],
           ),
-          if (result.isNotEmpty && !hasError)
-            Positioned(
-              bottom: 0,
-              right: 0,
-              child: GestureDetector(
-                onTap: onCopy,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: _overlay,
-                    borderRadius: BorderRadius.circular(5),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.copy, size: 12, color: _text),
-                      SizedBox(width: 4),
-                      Text('复制',
-                          style: TextStyle(color: _text, fontSize: 11)),
-                    ],
-                  ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: SingleChildScrollView(
+              child: Text(
+                hasError ? error! : (isEmpty ? '翻译结果将在这里显示...' : result),
+                style: TextStyle(
+                  color: hasError ? c.red : (isEmpty ? c.subtext : c.green),
+                  fontSize: 15,
+                  height: 1.6,
+                  fontStyle: isEmpty ? FontStyle.italic : FontStyle.normal,
                 ),
               ),
             ),
+          ),
         ],
       ),
     );
@@ -392,14 +406,14 @@ class _ResultArea extends StatelessWidget {
 }
 
 class _StatusBar extends StatelessWidget {
-  final TranslationBackend backend;
   final OnlineConfig online;
   final ModelState modelState;
-  const _StatusBar({required this.backend, required this.online, required this.modelState});
+  const _StatusBar({required this.online, required this.modelState});
 
   @override
   Widget build(BuildContext context) {
-    final (Color color, String label) = _status();
+    final c = AppColors.of(context);
+    final (Color color, String label) = _status(c);
     return Row(
       children: [
         Container(
@@ -408,23 +422,16 @@ class _StatusBar extends StatelessWidget {
           decoration: BoxDecoration(shape: BoxShape.circle, color: color),
         ),
         const SizedBox(width: 6),
-        Expanded(child: Text(label, style: const TextStyle(color: _subtext, fontSize: 11))),
+        Expanded(child: Text(label, style: TextStyle(color: c.subtext, fontSize: 11))),
       ],
     );
   }
 
-  (Color, String) _status() {
-    if (backend == TranslationBackend.online) {
-      return switch (modelState) {
-        ModelState.ready => (const Color(0xFFa6e3a1), '在线 · ${online.model}'),
-        ModelState.loading => (const Color(0xFFf9e2af), '连接中…'),
-        ModelState.error => (Colors.redAccent, '请在设置中配置 API Key'),
-      };
-    }
+  (Color, String) _status(AppColors c) {
     return switch (modelState) {
-      ModelState.ready => (const Color(0xFFa6e3a1), '本地 · qwen2.5:7b · 就绪'),
-      ModelState.loading => (const Color(0xFFf9e2af), '正在加载模型…'),
-      ModelState.error => (Colors.redAccent, '本地引擎尚未接入'),
+      ModelState.ready => (c.green, '在线 · ${online.model}'),
+      ModelState.loading => (c.yellow, '连接中…'),
+      ModelState.error => (c.red, '请在设置中配置 API Key'),
     };
   }
 }

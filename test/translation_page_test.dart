@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nativee/settings/app_settings.dart';
 import 'package:nativee/settings/settings_store.dart';
 import 'package:nativee/settings/settings_controller.dart';
+import 'package:nativee/theme/app_theme.dart';
 import 'package:nativee/translation/translator.dart';
 import 'package:nativee/translation_page.dart';
 import 'support/fake_translator.dart';
@@ -17,7 +19,16 @@ Future<SettingsController> _settings([AppSettings initial = const AppSettings()]
 
 Future<void> _pump(WidgetTester tester, FakeTranslator t, {SettingsController? settings}) async {
   final s = settings ?? await _settings();
-  await tester.pumpWidget(MaterialApp(home: TranslationPage(settings: s, translatorOverride: t)));
+  await tester.pumpWidget(MaterialApp(
+      theme: buildDarkTheme(), home: TranslationPage(settings: s, translatorOverride: t)));
+}
+
+/// 模拟 ⌘ + Return 触发翻译(输入框需已获得焦点)。
+Future<void> _submit(WidgetTester tester) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.meta);
+  await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.meta);
+  await tester.pump();
 }
 
 void main() {
@@ -27,14 +38,14 @@ void main() {
     final t = FakeTranslator(initial: ModelState.loading);
     await _pump(tester, t);
     await tester.pump();
-    expect(find.textContaining('正在加载模型'), findsOneWidget);
+    expect(find.textContaining('连接中'), findsOneWidget);
   });
 
   testWidgets('renders streamed chunks incrementally', (tester) async {
     final t = FakeTranslator(initial: ModelState.ready);
     await _pump(tester, t);
     await tester.enterText(find.byType(TextField), '你好');
-    await tester.pump(const Duration(milliseconds: 900)); // 过防抖
+    await _submit(tester);
     t.emit('Hel');
     await tester.pump();
     expect(find.text('Hel'), findsOneWidget);
@@ -49,20 +60,57 @@ void main() {
     final t = FakeTranslator(initial: ModelState.ready);
     await _pump(tester, t);
     await tester.enterText(find.byType(TextField), '你好');
-    await tester.pump(const Duration(milliseconds: 900));
+    await _submit(tester);
     t.fail('翻译失败,请重试');
     await tester.pump();
     expect(find.text('翻译失败,请重试'), findsOneWidget);
   });
 
-  testWidgets('new input cancels in-flight generation', (tester) async {
+  testWidgets('cmd+return triggers translation', (tester) async {
     final t = FakeTranslator(initial: ModelState.ready);
     await _pump(tester, t);
     await tester.enterText(find.byType(TextField), '你好');
-    await tester.pump(const Duration(milliseconds: 900));
+    await _submit(tester);
+    expect(t.translateCount, 1);
+    expect(t.lastText, '你好');
+  });
+
+  testWidgets('typing alone does not trigger translation', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.enterText(find.byType(TextField), '你好');
+    await tester.pump(const Duration(milliseconds: 1000));
+    expect(t.translateCount, 0);
+    // 换行也不再触发
+    await tester.enterText(find.byType(TextField), '你好\n');
+    await tester.pump(const Duration(milliseconds: 1000));
+    expect(t.translateCount, 0);
+  });
+
+  testWidgets('losing focus does not trigger translation', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.enterText(find.byType(TextField), '你好');
+    await tester.tap(find.byKey(const Key('openSettings')));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(t.translateCount, 0);
+  });
+
+  testWidgets('re-submitting cancels in-flight generation', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.enterText(find.byType(TextField), '你好');
+    await _submit(tester);
     await tester.enterText(find.byType(TextField), '世界');
-    await tester.pump(const Duration(milliseconds: 900));
+    await _submit(tester);
     expect(t.cancelCount, greaterThanOrEqualTo(1));
+  });
+
+  testWidgets('shows the cmd+return shortcut hint', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.pump();
+    expect(find.text('⌘ + ↵'), findsOneWidget);
   });
 
   testWidgets('gear opens the settings page', (tester) async {
@@ -74,21 +122,57 @@ void main() {
   });
 
   testWidgets('status bar reflects online backend + model name', (tester) async {
-    final s = await _settings(const AppSettings(
-      backend: TranslationBackend.online,
-      online: OnlineConfig(baseUrl: 'u', apiKey: 'k', model: 'gpt-x'),
-    ));
+    final s = await _settings(AppSettings.online(
+        provider: ApiProvider.custom, baseUrl: 'u', apiKey: 'k', model: 'gpt-x'));
     final t = FakeTranslator(initial: ModelState.ready);
     await _pump(tester, t, settings: s);
     expect(find.textContaining('在线 · gpt-x'), findsOneWidget);
   });
 
-  testWidgets('no language toggle; shows auto-detect hint', (tester) async {
+  testWidgets('no language toggle', (tester) async {
     final t = FakeTranslator(initial: ModelState.ready);
     await _pump(tester, t);
     await tester.pump();
     expect(find.byIcon(Icons.swap_horiz), findsNothing);
     expect(find.byType(DropdownButton<String>), findsNothing);
-    expect(find.textContaining('自动检测'), findsOneWidget);
+  });
+
+  testWidgets('cmd+return flashes a "已发送" acknowledgement', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.enterText(find.byType(TextField), '你好');
+    await _submit(tester);
+    expect(find.text('已发送 ✓'), findsOneWidget);
+    expect(find.text('⌘ + ↵'), findsNothing);
+  });
+
+  testWidgets('acknowledgement clears and shortcut hint returns', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.enterText(find.byType(TextField), '你好');
+    await _submit(tester);
+    expect(find.text('已发送 ✓'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1200));
+    expect(find.text('已发送 ✓'), findsNothing);
+    expect(find.text('⌘ + ↵'), findsOneWidget);
+  });
+
+  testWidgets('empty input shows a rejection hint and does not translate',
+      (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.enterText(find.byType(TextField), '   ');
+    await _submit(tester);
+    expect(find.text('请输入文字'), findsOneWidget);
+    expect(t.translateCount, 0);
+  });
+
+  testWidgets('submitting before model ready shows a rejection hint', (tester) async {
+    final t = FakeTranslator(initial: ModelState.loading);
+    await _pump(tester, t);
+    await tester.enterText(find.byType(TextField), '你好');
+    await _submit(tester);
+    expect(find.text('模型未就绪'), findsOneWidget);
+    expect(t.translateCount, 0);
   });
 }

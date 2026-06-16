@@ -87,6 +87,35 @@ void main() {
     expect(apiErrorMessage(500), contains('500'));
   });
 
+  test('fetchOnlineModels: parses ids, hits /models with auth', () async {
+    late Uri url;
+    final client = MockClient((req) async {
+      url = req.url;
+      return http.Response('{"data":[{"id":"deepseek-chat"},{"id":"deepseek-reasoner"}]}', 200,
+          headers: {'content-type': 'application/json'});
+    });
+    final models = await fetchOnlineModels(_cfg, client: client);
+    expect(models, ['deepseek-chat', 'deepseek-reasoner']);
+    expect(url.toString(), 'https://api.test/v1/models');
+  });
+
+  test('fetchOnlineModels: non-200 / network error -> empty (caller falls back)', () async {
+    expect(await fetchOnlineModels(_cfg, client: MockClient((r) async => http.Response('{}', 500))),
+        isEmpty);
+    expect(await fetchOnlineModels(_cfg, client: MockClient((r) async => throw Exception('boom'))),
+        isEmpty);
+  });
+
+  test('fetchOnlineModels: missing baseUrl/apiKey -> empty without a request', () async {
+    var called = false;
+    final client = MockClient((r) async {
+      called = true;
+      return http.Response('{}', 200);
+    });
+    expect(await fetchOnlineModels(const OnlineConfig(apiKey: 'k'), client: client), isEmpty);
+    expect(called, isFalse);
+  });
+
   test('testOnlineConnection: 200 ok, 401 not ok', () async {
     final ok = await testOnlineConnection(_cfg,
         client: MockClient((req) async => http.Response('{}', 200)));
