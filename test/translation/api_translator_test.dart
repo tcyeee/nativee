@@ -54,6 +54,16 @@ void main() {
     expect(r.rewrite, isNull);
   });
 
+  test('strips ```json fences and trailing remark before parsing', () async {
+    final client = MockClient.streaming((req, body) async => _sse([
+          '{"choices":[{"delta":{"content":"```json\\n{\\"翻译\\": \\"Hello\\"}\\n```\\n好的"}}]}',
+          '[DONE]',
+        ]));
+    final t = ApiTranslator(config: _cfg, client: client);
+    final r = (await t.translate('你好').toList()).single;
+    expect(r.translation, 'Hello');
+  });
+
   test('builds correct request (url, auth, body)', () async {
     late http.BaseRequest captured;
     late String capturedBody;

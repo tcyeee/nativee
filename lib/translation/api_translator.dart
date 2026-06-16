@@ -184,7 +184,8 @@ String _stripJsonFences(String s) {
   if (t.startsWith('```')) {
     final firstNl = t.indexOf('\n');
     if (firstNl != -1) t = t.substring(firstNl + 1);
-    if (t.endsWith('```')) t = t.substring(0, t.length - 3);
+    final lastFence = t.lastIndexOf('```');
+    if (lastFence != -1) t = t.substring(0, lastFence);
   }
   return t.trim();
 }
