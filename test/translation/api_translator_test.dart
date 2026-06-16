@@ -64,6 +64,17 @@ void main() {
     expect(r.translation, 'Hello');
   });
 
+  test('malformed JSON inside fences: fallback strips the fence markers', () async {
+    final client = MockClient.streaming((req, body) async => _sse([
+          '{"choices":[{"delta":{"content":"```json\\n{bad json}\\n```"}}]}',
+          '[DONE]',
+        ]));
+    final t = ApiTranslator(config: _cfg, client: client);
+    final r = (await t.translate('你好').toList()).single;
+    expect(r.translation, '{bad json}');
+    expect(r.translation, isNot(contains('```')));
+  });
+
   test('builds correct request (url, auth, body)', () async {
     late http.BaseRequest captured;
     late String capturedBody;

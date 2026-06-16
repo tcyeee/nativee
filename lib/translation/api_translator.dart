@@ -175,7 +175,8 @@ TranslationResult parseTranslationResult(String raw, TokenUsage? usage) {
   } catch (_) {
     // 落到降级
   }
-  return TranslationResult(translation: raw.trim(), usage: usage);
+  // 降级:用去围栏后的文本,避免把 ```json 标记暴露给用户。
+  return TranslationResult(translation: cleaned, usage: usage);
 }
 
 /// 剥离 ```json ... ``` 或 ``` ... ``` 围栏。
