@@ -410,11 +410,11 @@ class _ResultArea extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _Section(label: '翻译', body: r.translation, color: c.green, c: c),
+        _Section(label: '翻译', body: r.translation, color: c.green),
         if (r.rewrite != null)
-          _Section(label: '改写', body: r.rewrite!, color: c.text, c: c),
+          _Section(label: '改写', body: r.rewrite!, color: c.text),
         if (r.suggestion != null)
-          _Section(label: '建议', body: r.suggestion!, color: c.subtext, c: c),
+          _Section(label: '建议', body: r.suggestion!, color: c.subtext),
       ],
     );
   }
@@ -425,12 +425,11 @@ class _Section extends StatelessWidget {
   final String label;
   final String body;
   final Color color;
-  final AppColors c;
-  const _Section(
-      {required this.label, required this.body, required this.color, required this.c});
+  const _Section({required this.label, required this.body, required this.color});
 
   @override
   Widget build(BuildContext context) {
+    final c = AppColors.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Column(
@@ -473,7 +472,7 @@ class _StatusBar extends StatelessWidget {
     return switch (modelState) {
       ModelState.ready => (
           c.green,
-          tokens == null ? '在线 · ${online.model}' : '在线 · ${online.model} · $tokens tokens',
+          '在线 · ${online.model}${tokens != null ? ' · $tokens tokens' : ''}',
         ),
       ModelState.loading => (c.yellow, '连接中…'),
       ModelState.error => (c.red, '请在设置中配置 API Key'),

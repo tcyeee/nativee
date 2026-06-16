@@ -190,6 +190,19 @@ void main() {
     expect(find.text('用过去式'), findsOneWidget);
   });
 
+  testWidgets('chinese result renders body without section headers', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.enterText(find.byType(TextField), '你好');
+    await _submit(tester);
+    t.emit(const TranslationResult(translation: 'Hello'));
+    await tester.pump();
+    expect(find.text('Hello'), findsOneWidget);
+    expect(find.text('翻译'), findsNothing);
+    expect(find.text('改写'), findsNothing);
+    expect(find.text('建议'), findsNothing);
+  });
+
   testWidgets('status bar shows token count when usage present', (tester) async {
     final t = FakeTranslator(initial: ModelState.ready);
     await _pump(tester, t);
