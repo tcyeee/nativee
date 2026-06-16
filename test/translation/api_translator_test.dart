@@ -15,14 +15,43 @@ http.StreamedResponse _sse(List<String> dataLines, {int status = 200}) {
 }
 
 void main() {
-  test('streams content deltas parsed from SSE', () async {
+  test('parses JSON 翻译 from streamed SSE content', () async {
     final client = MockClient.streaming((req, body) async => _sse([
-          '{"choices":[{"delta":{"content":"Hel"}}]}',
-          '{"choices":[{"delta":{"content":"lo"}}]}',
+          '{"choices":[{"delta":{"content":"{\\"翻译\\": \\"He"}}]}',
+          '{"choices":[{"delta":{"content":"llo\\"}"}}]}',
           '[DONE]',
         ]));
     final t = ApiTranslator(config: _cfg, client: client);
-    expect(await t.translate('你好').toList(), ['Hel', 'lo']);
+    final results = await t.translate('你好').toList();
+    expect(results, hasLength(1));
+    expect(results.first.translation, 'Hello');
+  });
+
+  test('parses 翻译/改写/建议 and usage tokens', () async {
+    final client = MockClient.streaming((req, body) async => _sse([
+          '{"choices":[{"delta":{"content":"{\\"翻译\\":\\"我去上学\\",\\"改写\\":\\"I went\\",\\"建议\\":\\"用过去式\\"}"}}]}',
+          '{"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}}',
+          '[DONE]',
+        ]));
+    final t = ApiTranslator(config: _cfg, client: client);
+    final r = (await t.translate('I go to school').toList()).single;
+    expect(r.translation, '我去上学');
+    expect(r.rewrite, 'I went');
+    expect(r.suggestion, '用过去式');
+    expect(r.usage?.totalTokens, 20);
+    expect(r.usage?.promptTokens, 12);
+    expect(r.usage?.completionTokens, 8);
+  });
+
+  test('non-JSON output falls back to raw text as translation', () async {
+    final client = MockClient.streaming((req, body) async => _sse([
+          '{"choices":[{"delta":{"content":"just plain text"}}]}',
+          '[DONE]',
+        ]));
+    final t = ApiTranslator(config: _cfg, client: client);
+    final r = (await t.translate('你好').toList()).single;
+    expect(r.translation, 'just plain text');
+    expect(r.rewrite, isNull);
   });
 
   test('builds correct request (url, auth, body)', () async {
@@ -39,6 +68,7 @@ void main() {
     final json = jsonDecode(capturedBody) as Map<String, dynamic>;
     expect(json['model'], 'm1');
     expect(json['stream'], true);
+    expect(json['stream_options'], {'include_usage': true});
     expect(json['messages'], isA<List<dynamic>>());
   });
 
@@ -67,18 +97,19 @@ void main() {
     expect(t.state.value, ModelState.ready);
   });
 
-  test('cancel stops delivering further deltas', () async {
+  test('cancel before done emits no result', () async {
     final body = StreamController<List<int>>();
     final client = MockClient.streaming((req, b) async => http.StreamedResponse(body.stream, 200));
     final t = ApiTranslator(config: _cfg, client: client);
-    final got = <String>[];
+    final got = <TranslationResult>[];
     t.translate('你好').listen(got.add);
-    body.add(utf8.encode('data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n'));
+    body.add(utf8.encode('data: {"choices":[{"delta":{"content":"{\\"翻译\\":\\"Hi"}}]}\n\n'));
     await pumpEventQueue();
     t.cancel();
-    body.add(utf8.encode('data: {"choices":[{"delta":{"content":"more"}}]}\n\n'));
+    body.add(utf8.encode('data: {"choices":[{"delta":{"content":"\\"}"}}]}\n\n'));
+    await body.close();
     await pumpEventQueue();
-    expect(got, ['Hi']);
+    expect(got, isEmpty);
   });
 
   test('apiErrorMessage maps statuses', () {

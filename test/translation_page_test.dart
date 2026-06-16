@@ -41,15 +41,12 @@ void main() {
     expect(find.textContaining('连接中'), findsOneWidget);
   });
 
-  testWidgets('renders streamed chunks incrementally', (tester) async {
+  testWidgets('renders translation result', (tester) async {
     final t = FakeTranslator(initial: ModelState.ready);
     await _pump(tester, t);
     await tester.enterText(find.byType(TextField), '你好');
     await _submit(tester);
-    t.emit('Hel');
-    await tester.pump();
-    expect(find.text('Hel'), findsOneWidget);
-    t.emit('lo');
+    t.emit(const TranslationResult(translation: 'Hello'));
     await tester.pump();
     expect(find.text('Hello'), findsOneWidget);
     t.finish();

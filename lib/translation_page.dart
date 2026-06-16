@@ -35,10 +35,10 @@ class _TranslationPageState extends State<TranslationPage> {
   final _inputController = TextEditingController();
   final _inputFocus = FocusNode();
 
-  String _result = '';
+  TranslationResult? _result;
   String? _error;
   bool _isTranslating = false;
-  StreamSubscription<String>? _sub;
+  StreamSubscription<TranslationResult>? _sub;
 
   _SubmitFeedback _feedback = _SubmitFeedback.none;
   Timer? _feedbackTimer;
@@ -82,7 +82,7 @@ class _TranslationPageState extends State<TranslationPage> {
     _translator.state.addListener(_onStateChanged);
     _translator.ensureLoaded();
     setState(() {
-      _result = '';
+      _result = null;
       _error = null;
       _isTranslating = false;
     });
@@ -95,7 +95,7 @@ class _TranslationPageState extends State<TranslationPage> {
       _sub?.cancel();
       _translator.cancel();
       setState(() {
-        _result = '';
+        _result = null;
         _error = null;
         _isTranslating = false;
       });
@@ -132,13 +132,13 @@ class _TranslationPageState extends State<TranslationPage> {
     _sub?.cancel();
     _translator.cancel();
     setState(() {
-      _result = '';
+      _result = null;
       _error = null;
       _isTranslating = true;
     });
     _sub = _translator.translate(text).listen(
-      (chunk) {
-        if (mounted) setState(() => _result += chunk);
+      (result) {
+        if (mounted) setState(() => _result = result);
       },
       onError: (Object e) {
         if (mounted) {
@@ -350,7 +350,7 @@ class _ShortcutHint extends StatelessWidget {
 }
 
 class _ResultArea extends StatelessWidget {
-  final String result;
+  final TranslationResult? result;
   final String? error;
   final bool isTranslating;
 
@@ -364,7 +364,7 @@ class _ResultArea extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
     final hasError = error != null;
-    final isEmpty = result.isEmpty && !hasError;
+    final isEmpty = result == null && !hasError;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
@@ -389,7 +389,7 @@ class _ResultArea extends StatelessWidget {
           Expanded(
             child: SingleChildScrollView(
               child: Text(
-                hasError ? error! : (isEmpty ? '翻译结果将在这里显示...' : result),
+                hasError ? error! : (isEmpty ? '翻译结果将在这里显示...' : result!.translation),
                 style: TextStyle(
                   color: hasError ? c.red : (isEmpty ? c.subtext : c.green),
                   fontSize: 15,

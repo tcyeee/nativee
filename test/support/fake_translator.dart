@@ -2,10 +2,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:nativee/translation/translator.dart';
 
-/// 可控翻译替身:手动推 chunk、切换状态,用于 widget 测试。
+/// 可控翻译替身:手动推 result、切换状态,用于 widget 测试。
 class FakeTranslator implements Translator {
   final ValueNotifier<ModelState> _state;
-  StreamController<String>? _current;
+  StreamController<TranslationResult>? _current;
   int cancelCount = 0;
   int translateCount = 0;
   String? lastText;
@@ -22,14 +22,14 @@ class FakeTranslator implements Translator {
   Future<void> ensureLoaded() async {}
 
   @override
-  Stream<String> translate(String text) {
+  Stream<TranslationResult> translate(String text) {
     translateCount++;
     lastText = text;
-    _current = StreamController<String>();
+    _current = StreamController<TranslationResult>();
     return _current!.stream;
   }
 
-  void emit(String chunk) => _current?.add(chunk);
+  void emit(TranslationResult result) => _current?.add(result);
   void finish() => _current?.close();
   void fail(String message) => _current?.addError(TranslationException(message));
 
