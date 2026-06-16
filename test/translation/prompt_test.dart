@@ -10,36 +10,37 @@ void main() {
     test('纯标点/数字 -> false', () => expect(detectIsChinese('123 !!!'), isFalse));
   });
 
-  test('中文路径 prompt 提到 Chinese/English 并含原文', () {
+  test('中文路径 prompt 要求 JSON 且含 翻译 字段与原文', () {
     final p = buildTranslationPrompt('你好');
-    expect(p, contains('Chinese'));
-    expect(p, contains('English'));
+    expect(p, contains('JSON'));
+    expect(p, contains('翻译'));
     expect(p, contains('你好'));
   });
 
-  test('英文路径 prompt 是雅思三节结构并含原文', () {
+  test('英文路径 prompt 要求 JSON 含 翻译/改写/建议 与原文', () {
     final p = buildTranslationPrompt('I goed to school');
-    expect(p, contains('雅思'));
-    expect(p, contains('【优化建议】'));
-    expect(p, contains('【改写】'));
-    expect(p, contains('【译文】'));
+    expect(p, contains('JSON'));
+    expect(p, contains('翻译'));
+    expect(p, contains('改写'));
+    expect(p, contains('建议'));
     expect(p, contains('I goed to school'));
   });
 
-  test('中文路径 messages: system 指令 + user 原文', () {
+  test('中文路径 messages: system 要求 JSON + user 原文', () {
     final m = buildTranslationMessages('你好');
     expect(m.first.role, 'system');
-    expect(m.first.content, contains('Chinese'));
-    expect(m.first.content, contains('English'));
+    expect(m.first.content, contains('JSON'));
+    expect(m.first.content, contains('翻译'));
     expect(m.last.role, 'user');
     expect(m.last.content, '你好');
   });
 
-  test('英文路径 messages: 雅思 system 指令 + user 原文', () {
+  test('英文路径 messages: 雅思 JSON system 指令 + user 原文', () {
     final m = buildTranslationMessages('Hello');
     expect(m.first.role, 'system');
     expect(m.first.content, contains('雅思'));
-    expect(m.first.content, contains('【优化建议】'));
+    expect(m.first.content, contains('JSON'));
+    expect(m.first.content, contains('建议'));
     expect(m.last.role, 'user');
     expect(m.last.content, 'Hello');
   });

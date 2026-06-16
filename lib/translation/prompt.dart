@@ -8,17 +8,15 @@ bool detectIsChinese(String text) {
 
 const _zhToEnInstruction =
     'Translate the following Chinese text to English. '
-    'Output only the translation, no explanations.';
+    'Respond ONLY with a JSON object, no markdown code fences, no extra text:\n'
+    '{"翻译": "<the English translation>"}';
 
 const _ieltsInstruction =
     '你是一位资深雅思(IELTS)口语与写作考官。用户会给你一段英文。'
-    '请严格按以下格式用中文分节输出,不要添加额外内容:\n\n'
-    '【优化建议】\n'
-    '- 针对语法、用词、地道度、雅思提分点,用中文给出具体、可执行的建议。\n\n'
-    '【改写】\n'
-    '给出优化后的英文。\n\n'
-    '【译文】\n'
-    '给出改写后英文的中文翻译。';
+    '只输出一个 JSON 对象,不要 markdown 代码块,不要额外文字,结构如下:\n'
+    '{"翻译": "<改写后英文的中文翻译>", '
+    '"改写": "<优化后的英文>", '
+    '"建议": "<针对语法、用词、地道度、雅思提分点的中文建议>"}';
 
 /// 构造翻译提示词:中文输入→译为英文;英文输入→雅思优化(建议/改写/译文)。
 String buildTranslationPrompt(String text) {
