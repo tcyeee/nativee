@@ -14,7 +14,7 @@ class ApiTranslator implements Translator {
   final ValueNotifier<ModelState> _state = ValueNotifier(ModelState.loading);
 
   StreamSubscription<String>? _sub;
-  StreamController<String>? _out;
+  StreamController<TranslationResult>? _out;
 
   ApiTranslator({required OnlineConfig config, http.Client? client})
       : _config = config,
@@ -30,19 +30,19 @@ class ApiTranslator implements Translator {
   }
 
   @override
-  Stream<String> translate(String text) {
-    if (text.trim().isEmpty) return const Stream<String>.empty();
+  Stream<TranslationResult> translate(String text) {
+    if (text.trim().isEmpty) return const Stream<TranslationResult>.empty();
     if (!_config.isComplete) {
-      return Stream<String>.error(TranslationException('请在设置中配置在线 API'));
+      return Stream<TranslationResult>.error(TranslationException('请在设置中配置在线 API'));
     }
     _cleanup();
-    final out = StreamController<String>();
+    final out = StreamController<TranslationResult>();
     _out = out;
     _send(text, out);
     return out.stream;
   }
 
-  Future<void> _send(String text, StreamController<String> out) async {
+  Future<void> _send(String text, StreamController<TranslationResult> out) async {
     http.StreamedResponse resp;
     try {
       final req = http.Request('POST', Uri.parse('${_config.baseUrl}/chat/completions'))
@@ -53,6 +53,7 @@ class ApiTranslator implements Translator {
           'model': _config.model,
           'messages': [for (final m in buildTranslationMessages(text)) m.toJson()],
           'stream': true,
+          'stream_options': {'include_usage': true},
         });
       resp = await _client.send(req);
     } catch (_) {
@@ -68,11 +69,15 @@ class ApiTranslator implements Translator {
       return;
     }
 
+    final buf = StringBuffer();
+    TokenUsage? usage;
     _sub = resp.stream.transform(utf8.decoder).transform(const LineSplitter()).listen(
       (line) {
         if (_out != out || out.isClosed) return;
-        final delta = _contentDelta(line);
-        if (delta != null) out.add(delta);
+        final ev = _parseLine(line);
+        if (ev == null) return;
+        if (ev.content != null) buf.write(ev.content);
+        if (ev.usage != null) usage = ev.usage;
       },
       onError: (Object _) {
         _sub = null;
@@ -80,33 +85,48 @@ class ApiTranslator implements Translator {
       },
       onDone: () {
         _sub = null;
-        if (_out == out && !out.isClosed) out.close();
+        if (_out == out && !out.isClosed) {
+          out.add(parseTranslationResult(buf.toString(), usage));
+          out.close();
+        }
       },
       cancelOnError: true,
     );
   }
 
-  void _fail(StreamController<String> out, String message) {
+  void _fail(StreamController<TranslationResult> out, String message) {
     if (_out == out && !out.isClosed) {
       out.addError(TranslationException(message));
       out.close();
     }
   }
 
-  static String? _contentDelta(String line) {
+  /// 从一行 SSE 提取 content 增量与 usage(任一可能为 null)。
+  static _SseEvent? _parseLine(String line) {
     if (!line.startsWith('data:')) return null;
     final data = line.substring(5).trim();
     if (data.isEmpty || data == '[DONE]') return null;
     try {
       final json = jsonDecode(data) as Map<String, dynamic>;
+      String? content;
       final choices = json['choices'] as List<dynamic>?;
-      if (choices == null || choices.isEmpty) return null;
-      final delta = (choices.first as Map<String, dynamic>)['delta'] as Map<String, dynamic>?;
-      return delta?['content'] as String?;
+      if (choices != null && choices.isNotEmpty) {
+        final delta = (choices.first as Map<String, dynamic>)['delta'] as Map<String, dynamic>?;
+        content = delta?['content'] as String?;
+      }
+      final u = json['usage'];
+      final usage = u is Map<String, dynamic> ? _usageFromJson(u) : null;
+      return _SseEvent(content, usage);
     } catch (_) {
       return null; // 容忍心跳/注释/非 JSON 行
     }
   }
+
+  static TokenUsage _usageFromJson(Map<String, dynamic> u) => TokenUsage(
+        promptTokens: (u['prompt_tokens'] as num?)?.toInt() ?? 0,
+        completionTokens: (u['completion_tokens'] as num?)?.toInt() ?? 0,
+        totalTokens: (u['total_tokens'] as num?)?.toInt() ?? 0,
+      );
 
   void _cleanup() {
     _sub?.cancel();
@@ -125,6 +145,50 @@ class ApiTranslator implements Translator {
     if (_ownsClient) _client.close();
     _state.dispose();
   }
+}
+
+/// 单行 SSE 解析的中间结果:content 增量与/或 usage。
+class _SseEvent {
+  final String? content;
+  final TokenUsage? usage;
+  _SseEvent(this.content, this.usage);
+}
+
+/// 把累积的原始响应解析成 [TranslationResult]。
+/// 去除可能的 ```json 围栏后 jsonDecode 并取 翻译/改写/建议;
+/// 解析失败或缺「翻译」时降级:把原文整体当译文。
+TranslationResult parseTranslationResult(String raw, TokenUsage? usage) {
+  final cleaned = _stripJsonFences(raw);
+  try {
+    final json = jsonDecode(cleaned) as Map<String, dynamic>;
+    final t = json['翻译'];
+    if (t is String && t.isNotEmpty) {
+      final rewrite = json['改写'];
+      final suggestion = json['建议'];
+      return TranslationResult(
+        translation: t,
+        rewrite: rewrite is String && rewrite.isNotEmpty ? rewrite : null,
+        suggestion: suggestion is String && suggestion.isNotEmpty ? suggestion : null,
+        usage: usage,
+      );
+    }
+  } catch (_) {
+    // 落到降级
+  }
+  // 降级:用去围栏后的文本,避免把 ```json 标记暴露给用户。
+  return TranslationResult(translation: cleaned, usage: usage);
+}
+
+/// 剥离 ```json ... ``` 或 ``` ... ``` 围栏。
+String _stripJsonFences(String s) {
+  var t = s.trim();
+  if (t.startsWith('```')) {
+    final firstNl = t.indexOf('\n');
+    if (firstNl != -1) t = t.substring(firstNl + 1);
+    final lastFence = t.lastIndexOf('```');
+    if (lastFence != -1) t = t.substring(0, lastFence);
+  }
+  return t.trim();
 }
 
 /// HTTP 状态码 → 可读错误文案。

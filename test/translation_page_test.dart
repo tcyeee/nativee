@@ -41,15 +41,12 @@ void main() {
     expect(find.textContaining('连接中'), findsOneWidget);
   });
 
-  testWidgets('renders streamed chunks incrementally', (tester) async {
+  testWidgets('renders translation result', (tester) async {
     final t = FakeTranslator(initial: ModelState.ready);
     await _pump(tester, t);
     await tester.enterText(find.byType(TextField), '你好');
     await _submit(tester);
-    t.emit('Hel');
-    await tester.pump();
-    expect(find.text('Hel'), findsOneWidget);
-    t.emit('lo');
+    t.emit(const TranslationResult(translation: 'Hello'));
     await tester.pump();
     expect(find.text('Hello'), findsOneWidget);
     t.finish();
@@ -174,5 +171,48 @@ void main() {
     await _submit(tester);
     expect(find.text('模型未就绪'), findsOneWidget);
     expect(t.translateCount, 0);
+  });
+
+  testWidgets('english result renders 翻译/改写/建议 sections', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.enterText(find.byType(TextField), 'I go to school');
+    await _submit(tester);
+    t.emit(const TranslationResult(
+      translation: '我去上学', rewrite: 'I went to school', suggestion: '用过去式',
+    ));
+    await tester.pump();
+    expect(find.text('翻译'), findsOneWidget);
+    expect(find.text('改写'), findsOneWidget);
+    expect(find.text('建议'), findsOneWidget);
+    expect(find.text('我去上学'), findsOneWidget);
+    expect(find.text('I went to school'), findsOneWidget);
+    expect(find.text('用过去式'), findsOneWidget);
+  });
+
+  testWidgets('chinese result renders body without section headers', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.enterText(find.byType(TextField), '你好');
+    await _submit(tester);
+    t.emit(const TranslationResult(translation: 'Hello'));
+    await tester.pump();
+    expect(find.text('Hello'), findsOneWidget);
+    expect(find.text('翻译'), findsNothing);
+    expect(find.text('改写'), findsNothing);
+    expect(find.text('建议'), findsNothing);
+  });
+
+  testWidgets('status bar shows token count when usage present', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.enterText(find.byType(TextField), '你好');
+    await _submit(tester);
+    t.emit(const TranslationResult(
+      translation: 'Hello',
+      usage: TokenUsage(promptTokens: 5, completionTokens: 7, totalTokens: 12),
+    ));
+    await tester.pump();
+    expect(find.textContaining('12 tokens'), findsOneWidget);
   });
 }

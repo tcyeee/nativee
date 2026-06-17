@@ -35,10 +35,10 @@ class _TranslationPageState extends State<TranslationPage> {
   final _inputController = TextEditingController();
   final _inputFocus = FocusNode();
 
-  String _result = '';
+  TranslationResult? _result;
   String? _error;
   bool _isTranslating = false;
-  StreamSubscription<String>? _sub;
+  StreamSubscription<TranslationResult>? _sub;
 
   _SubmitFeedback _feedback = _SubmitFeedback.none;
   Timer? _feedbackTimer;
@@ -82,7 +82,7 @@ class _TranslationPageState extends State<TranslationPage> {
     _translator.state.addListener(_onStateChanged);
     _translator.ensureLoaded();
     setState(() {
-      _result = '';
+      _result = null;
       _error = null;
       _isTranslating = false;
     });
@@ -95,7 +95,7 @@ class _TranslationPageState extends State<TranslationPage> {
       _sub?.cancel();
       _translator.cancel();
       setState(() {
-        _result = '';
+        _result = null;
         _error = null;
         _isTranslating = false;
       });
@@ -132,13 +132,13 @@ class _TranslationPageState extends State<TranslationPage> {
     _sub?.cancel();
     _translator.cancel();
     setState(() {
-      _result = '';
+      _result = null;
       _error = null;
       _isTranslating = true;
     });
     _sub = _translator.translate(text).listen(
-      (chunk) {
-        if (mounted) setState(() => _result += chunk);
+      (result) {
+        if (mounted) setState(() => _result = result);
       },
       onError: (Object e) {
         if (mounted) {
@@ -200,6 +200,7 @@ class _TranslationPageState extends State<TranslationPage> {
                   child: _StatusBar(
                     online: widget.settings.value.online,
                     modelState: _modelState,
+                    tokens: _result?.usage?.totalTokens,
                   ),
                 ),
                 IconButton(
@@ -350,7 +351,7 @@ class _ShortcutHint extends StatelessWidget {
 }
 
 class _ResultArea extends StatelessWidget {
-  final String result;
+  final TranslationResult? result;
   final String? error;
   final bool isTranslating;
 
@@ -363,9 +364,6 @@ class _ResultArea extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
-    final hasError = error != null;
-    final isEmpty = result.isEmpty && !hasError;
-
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
       child: Column(
@@ -386,19 +384,61 @@ class _ResultArea extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 8),
-          Expanded(
-            child: SingleChildScrollView(
-              child: Text(
-                hasError ? error! : (isEmpty ? '翻译结果将在这里显示...' : result),
-                style: TextStyle(
-                  color: hasError ? c.red : (isEmpty ? c.subtext : c.green),
-                  fontSize: 15,
-                  height: 1.6,
-                  fontStyle: isEmpty ? FontStyle.italic : FontStyle.normal,
-                ),
-              ),
-            ),
-          ),
+          Expanded(child: SingleChildScrollView(child: _body(c))),
+        ],
+      ),
+    );
+  }
+
+  Widget _body(AppColors c) {
+    if (error != null) {
+      return Text(error!,
+          style: TextStyle(color: c.red, fontSize: 15, height: 1.6));
+    }
+    final r = result;
+    if (r == null) {
+      return Text('翻译结果将在这里显示...',
+          style: TextStyle(
+              color: c.subtext, fontSize: 15, height: 1.6, fontStyle: FontStyle.italic));
+    }
+    // 中文输入:仅译文正文,不加标题。
+    if (r.rewrite == null && r.suggestion == null) {
+      return Text(r.translation,
+          style: TextStyle(color: c.green, fontSize: 15, height: 1.6));
+    }
+    // 英文输入:分节展示。
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _Section(label: '翻译', body: r.translation, color: c.green),
+        if (r.rewrite != null)
+          _Section(label: '改写', body: r.rewrite!, color: c.text),
+        if (r.suggestion != null)
+          _Section(label: '建议', body: r.suggestion!, color: c.subtext),
+      ],
+    );
+  }
+}
+
+/// 结果区的一节:小标题 + 正文。
+class _Section extends StatelessWidget {
+  final String label;
+  final String body;
+  final Color color;
+  const _Section({required this.label, required this.body, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label,
+              style: TextStyle(color: c.subtext, fontSize: 11, letterSpacing: 0.8)),
+          const SizedBox(height: 4),
+          Text(body, style: TextStyle(color: color, fontSize: 15, height: 1.6)),
         ],
       ),
     );
@@ -408,7 +448,8 @@ class _ResultArea extends StatelessWidget {
 class _StatusBar extends StatelessWidget {
   final OnlineConfig online;
   final ModelState modelState;
-  const _StatusBar({required this.online, required this.modelState});
+  final int? tokens;
+  const _StatusBar({required this.online, required this.modelState, this.tokens});
 
   @override
   Widget build(BuildContext context) {
@@ -429,7 +470,10 @@ class _StatusBar extends StatelessWidget {
 
   (Color, String) _status(AppColors c) {
     return switch (modelState) {
-      ModelState.ready => (c.green, '在线 · ${online.model}'),
+      ModelState.ready => (
+          c.green,
+          '在线 · ${online.model}${tokens != null ? ' · $tokens tokens' : ''}',
+        ),
       ModelState.loading => (c.yellow, '连接中…'),
       ModelState.error => (c.red, '请在设置中配置 API Key'),
     };
