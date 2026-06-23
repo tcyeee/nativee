@@ -22,9 +22,8 @@ void main() {
           '[DONE]',
         ]));
     final t = ApiTranslator(config: _cfg, client: client);
-    final results = await t.translate('你好').toList();
-    expect(results, hasLength(1));
-    expect(results.first.translation, 'Hello');
+    final results = await t.translate('你好', mode: TranslationMode.translate).toList();
+    expect(results.last.translation, 'Hello');
   });
 
   test('parses 翻译/改写[分段]/更好的表述 and usage tokens', () async {
@@ -38,7 +37,7 @@ void main() {
           '[DONE]',
         ]));
     final t = ApiTranslator(config: _cfg, client: client);
-    final r = (await t.translate('I go to school').toList()).single;
+    final r = (await t.translate('I go to school', mode: TranslationMode.ielts).toList()).last;
     expect(r.translation, '我去上学');
     expect(r.betterPhrasing, 'I walked to school.');
     expect(r.rewriteSegments, hasLength(3));
@@ -51,13 +50,41 @@ void main() {
     expect(r.usage?.totalTokens, 20);
   });
 
+  test('渐进发射:每个顶层字段闭合即推一次中间结果', () async {
+    // 三块分别让 改写 / 翻译 / 更好的表述 依次闭合。
+    final client = MockClient.streaming((req, body) async => _sse([
+          '{"choices":[{"delta":{"content":"{\\"改写\\":[{\\"t\\":\\"Hi\\"}],"}}]}',
+          '{"choices":[{"delta":{"content":"\\"翻译\\":\\"你好\\","}}]}',
+          '{"choices":[{"delta":{"content":"\\"更好的表述\\":\\"Hello there.\\"}"}}]}',
+          '[DONE]',
+        ]));
+    final t = ApiTranslator(config: _cfg, client: client);
+    final results = await t.translate('Hi', mode: TranslationMode.ielts).toList();
+
+    // 第一次:仅 改写 闭合(翻译为空、无更好表述)。
+    expect(results.first.rewriteSegments, hasLength(1));
+    expect(results.first.translation, isEmpty);
+    expect(results.first.betterPhrasing, isNull);
+
+    // 中途出现「翻译已就位但更好表述尚无」的一帧。
+    expect(
+      results.any((r) => r.translation == '你好' && r.betterPhrasing == null),
+      isTrue,
+    );
+
+    // 末帧:三者齐全。
+    expect(results.last.translation, '你好');
+    expect(results.last.rewriteSegments, hasLength(1));
+    expect(results.last.betterPhrasing, 'Hello there.');
+  });
+
   test('改写 为普通字符串时 rewriteSegments 为 null,不抛异常', () async {
     final client = MockClient.streaming((req, body) async => _sse([
           '{"choices":[{"delta":{"content":"{\\"翻译\\":\\"我去上学\\",\\"改写\\":\\"I went\\"}"}}]}',
           '[DONE]',
         ]));
     final t = ApiTranslator(config: _cfg, client: client);
-    final r = (await t.translate('I go to school').toList()).single;
+    final r = (await t.translate('I go to school', mode: TranslationMode.ielts).toList()).last;
     expect(r.translation, '我去上学');
     expect(r.rewriteSegments, isNull);
     expect(r.betterPhrasing, isNull);
@@ -69,7 +96,7 @@ void main() {
           '[DONE]',
         ]));
     final t = ApiTranslator(config: _cfg, client: client);
-    final r = (await t.translate('你好').toList()).single;
+    final r = (await t.translate('你好', mode: TranslationMode.translate).toList()).single;
     expect(r.translation, 'just plain text');
     expect(r.rewriteSegments, isNull);
   });
@@ -80,7 +107,7 @@ void main() {
           '[DONE]',
         ]));
     final t = ApiTranslator(config: _cfg, client: client);
-    final r = (await t.translate('你好').toList()).single;
+    final r = (await t.translate('你好', mode: TranslationMode.translate).toList()).last;
     expect(r.translation, 'Hello');
   });
 
@@ -90,7 +117,7 @@ void main() {
           '[DONE]',
         ]));
     final t = ApiTranslator(config: _cfg, client: client);
-    final r = (await t.translate('你好').toList()).single;
+    final r = (await t.translate('你好', mode: TranslationMode.translate).toList()).single;
     expect(r.translation, '{bad json}');
     expect(r.translation, isNot(contains('```')));
   });
@@ -103,7 +130,9 @@ void main() {
       capturedBody = await body.bytesToString();
       return _sse(['[DONE]']);
     });
-    await ApiTranslator(config: _cfg, client: client).translate('你好').toList();
+    await ApiTranslator(config: _cfg, client: client)
+        .translate('你好', mode: TranslationMode.translate)
+        .toList();
     expect(captured.url.toString(), 'https://api.test/v1/chat/completions');
     expect(captured.headers['Authorization'], 'Bearer sk-abc');
     final json = jsonDecode(capturedBody) as Map<String, dynamic>;
@@ -113,23 +142,52 @@ void main() {
     expect(json['messages'], isA<List<dynamic>>());
   });
 
+  test('IELTS 模式把雅思指令写进请求 system message', () async {
+    late String capturedBody;
+    final client = MockClient.streaming((req, body) async {
+      capturedBody = await body.bytesToString();
+      return _sse(['[DONE]']);
+    });
+    await ApiTranslator(config: _cfg, client: client)
+        .translate('Hello', mode: TranslationMode.ielts)
+        .toList();
+    final messages = (jsonDecode(capturedBody) as Map<String, dynamic>)['messages'] as List<dynamic>;
+    expect((messages.first as Map)['content'], contains('雅思'));
+  });
+
+  test('翻译模式(英文输入)把英译中指令写进请求 system message', () async {
+    late String capturedBody;
+    final client = MockClient.streaming((req, body) async {
+      capturedBody = await body.bytesToString();
+      return _sse(['[DONE]']);
+    });
+    await ApiTranslator(config: _cfg, client: client)
+        .translate('Hello', mode: TranslationMode.translate)
+        .toList();
+    final messages = (jsonDecode(capturedBody) as Map<String, dynamic>)['messages'] as List<dynamic>;
+    expect((messages.first as Map)['content'], contains('to Chinese'));
+    expect((messages.first as Map)['content'], isNot(contains('雅思')));
+  });
+
   test('non-200 surfaces TranslationException', () {
     final client = MockClient.streaming(
         (req, body) async => http.StreamedResponse(Stream.value(utf8.encode('{"error":1}')), 401));
     final t = ApiTranslator(config: _cfg, client: client);
-    expect(t.translate('你好'), emitsError(isA<TranslationException>()));
+    expect(t.translate('你好', mode: TranslationMode.translate),
+        emitsError(isA<TranslationException>()));
   });
 
   test('blank text yields nothing', () async {
     final t = ApiTranslator(config: _cfg, client: MockClient.streaming((r, b) async => _sse(['[DONE]'])));
-    expect(await t.translate('   ').toList(), isEmpty);
+    expect(await t.translate('   ', mode: TranslationMode.translate).toList(), isEmpty);
   });
 
   test('incomplete config: ensureLoaded -> error, translate -> error', () async {
     final t = ApiTranslator(config: const OnlineConfig());
     await t.ensureLoaded();
     expect(t.state.value, ModelState.error);
-    expect(t.translate('你好'), emitsError(isA<TranslationException>()));
+    expect(t.translate('你好', mode: TranslationMode.translate),
+        emitsError(isA<TranslationException>()));
   });
 
   test('complete config: ensureLoaded -> ready', () async {
@@ -143,7 +201,7 @@ void main() {
     final client = MockClient.streaming((req, b) async => http.StreamedResponse(body.stream, 200));
     final t = ApiTranslator(config: _cfg, client: client);
     final got = <TranslationResult>[];
-    t.translate('你好').listen(got.add);
+    t.translate('你好', mode: TranslationMode.translate).listen(got.add);
     body.add(utf8.encode('data: {"choices":[{"delta":{"content":"{\\"翻译\\":\\"Hi"}}]}\n\n'));
     await pumpEventQueue();
     t.cancel();
@@ -195,5 +253,26 @@ void main() {
     final bad = await testOnlineConnection(_cfg,
         client: MockClient((req) async => http.Response('{}', 401)));
     expect(bad.ok, isFalse);
+  });
+
+  test('渐进发射:更好的表述 在前,先闭合即先出现(改写/翻译随后)', () async {
+    final client = MockClient.streaming((req, body) async => _sse([
+          '{"choices":[{"delta":{"content":"{\\"更好的表述\\":\\"I attend school daily.\\","}}]}',
+          '{"choices":[{"delta":{"content":"\\"改写\\":[{\\"t\\":\\"Hi\\"}],"}}]}',
+          '{"choices":[{"delta":{"content":"\\"翻译\\":\\"你好\\"}"}}]}',
+          '[DONE]',
+        ]));
+    final t = ApiTranslator(config: _cfg, client: client);
+    final results = await t.translate('Hi', mode: TranslationMode.ielts).toList();
+
+    // 首帧:仅「更好的表述」闭合,改写/翻译尚无。
+    expect(results.first.betterPhrasing, 'I attend school daily.');
+    expect(results.first.rewriteSegments, isNull);
+    expect(results.first.translation, isEmpty);
+
+    // 末帧:三者齐全。
+    expect(results.last.betterPhrasing, 'I attend school daily.');
+    expect(results.last.rewriteSegments, hasLength(1));
+    expect(results.last.translation, '你好');
   });
 }
