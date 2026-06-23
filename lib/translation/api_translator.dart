@@ -155,20 +155,18 @@ class _SseEvent {
 }
 
 /// 把累积的原始响应解析成 [TranslationResult]。
-/// 去除可能的 ```json 围栏后 jsonDecode 并取 翻译/改写/建议;
-/// 解析失败或缺「翻译」时降级:把原文整体当译文。
+/// 去除可能的 ```json 围栏后 jsonDecode,取 翻译/改写(分段数组)/更好的表述;
+/// 解析失败或缺「翻译」时降级:把去围栏文本整体当译文。
 TranslationResult parseTranslationResult(String raw, TokenUsage? usage) {
   final cleaned = _stripJsonFences(raw);
   try {
     final json = jsonDecode(cleaned) as Map<String, dynamic>;
     final t = json['翻译'];
     if (t is String && t.isNotEmpty) {
-      final rewrite = json['改写'];
-      final suggestion = json['建议'];
       return TranslationResult(
         translation: t,
-        rewrite: rewrite is String && rewrite.isNotEmpty ? rewrite : null,
-        suggestion: suggestion is String && suggestion.isNotEmpty ? suggestion : null,
+        rewriteSegments: _parseSegments(json['改写']),
+        betterPhrasing: _nonEmptyString(json['更好的表述']),
         usage: usage,
       );
     }
@@ -178,6 +176,29 @@ TranslationResult parseTranslationResult(String raw, TokenUsage? usage) {
   // 降级:用去围栏后的文本,避免把 ```json 标记暴露给用户。
   return TranslationResult(translation: cleaned, usage: usage);
 }
+
+/// 把「改写」字段解析为片段列表;非数组/空 → null。
+List<RewriteSegment>? _parseSegments(Object? raw) {
+  if (raw is! List) return null;
+  final segs = <RewriteSegment>[];
+  for (final e in raw) {
+    if (e is! Map) continue;
+    final t = e['t'];
+    if (t is String) {
+      segs.add(RewriteSegment.text(t));
+      continue;
+    }
+    final o = e['o'], n = e['n'], s = e['s'];
+    segs.add(RewriteSegment.edit(
+      original: o is String ? o : null,
+      replacement: n is String ? n : null,
+      note: s is String ? s : null,
+    ));
+  }
+  return segs.isEmpty ? null : segs;
+}
+
+String? _nonEmptyString(Object? v) => v is String && v.isNotEmpty ? v : null;
 
 /// 剥离 ```json ... ``` 或 ``` ... ``` 围栏。
 String _stripJsonFences(String s) {

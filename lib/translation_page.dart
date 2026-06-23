@@ -402,19 +402,24 @@ class _ResultArea extends StatelessWidget {
               color: c.subtext, fontSize: 15, height: 1.6, fontStyle: FontStyle.italic));
     }
     // 中文输入:仅译文正文,不加标题。
-    if (r.rewrite == null && r.suggestion == null) {
+    if (r.rewriteSegments == null && r.betterPhrasing == null) {
       return Text(r.translation,
           style: TextStyle(color: c.green, fontSize: 15, height: 1.6));
     }
-    // 英文输入:分节展示。
+    // 英文输入:分块展示(改写痕迹/建议在后续任务增强)。
+    final segs = r.rewriteSegments;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (segs != null)
+          _Section(
+            label: '改写',
+            body: segs.map((s) => s.display).join(),
+            color: c.text,
+          ),
         _Section(label: '翻译', body: r.translation, color: c.green),
-        if (r.rewrite != null)
-          _Section(label: '改写', body: r.rewrite!, color: c.text),
-        if (r.suggestion != null)
-          _Section(label: '建议', body: r.suggestion!, color: c.subtext),
+        if (r.betterPhrasing != null)
+          _Section(label: '更好的表述', body: r.betterPhrasing!, color: c.text),
       ],
     );
   }

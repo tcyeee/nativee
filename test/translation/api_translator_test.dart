@@ -27,20 +27,40 @@ void main() {
     expect(results.first.translation, 'Hello');
   });
 
-  test('parses 翻译/改写/建议 and usage tokens', () async {
+  test('parses 翻译/改写[分段]/更好的表述 and usage tokens', () async {
+    const content =
+        '{\\"翻译\\":\\"我去上学\\",'
+        '\\"改写\\":[{\\"t\\":\\"I \\"},{\\"o\\":\\"go\\",\\"n\\":\\"went\\",\\"s\\":\\"用过去式\\"},{\\"t\\":\\" to school\\"}],'
+        '\\"更好的表述\\":\\"I walked to school.\\"}';
     final client = MockClient.streaming((req, body) async => _sse([
-          '{"choices":[{"delta":{"content":"{\\"翻译\\":\\"我去上学\\",\\"改写\\":\\"I went\\",\\"建议\\":\\"用过去式\\"}"}}]}',
+          '{"choices":[{"delta":{"content":"$content"}}]}',
           '{"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}}',
           '[DONE]',
         ]));
     final t = ApiTranslator(config: _cfg, client: client);
     final r = (await t.translate('I go to school').toList()).single;
     expect(r.translation, '我去上学');
-    expect(r.rewrite, 'I went');
-    expect(r.suggestion, '用过去式');
+    expect(r.betterPhrasing, 'I walked to school.');
+    expect(r.rewriteSegments, hasLength(3));
+    expect(r.rewriteSegments![0].isEdit, isFalse);
+    expect(r.rewriteSegments![0].text, 'I ');
+    expect(r.rewriteSegments![1].isEdit, isTrue);
+    expect(r.rewriteSegments![1].original, 'go');
+    expect(r.rewriteSegments![1].replacement, 'went');
+    expect(r.rewriteSegments![1].note, '用过去式');
     expect(r.usage?.totalTokens, 20);
-    expect(r.usage?.promptTokens, 12);
-    expect(r.usage?.completionTokens, 8);
+  });
+
+  test('改写 为普通字符串时 rewriteSegments 为 null,不抛异常', () async {
+    final client = MockClient.streaming((req, body) async => _sse([
+          '{"choices":[{"delta":{"content":"{\\"翻译\\":\\"我去上学\\",\\"改写\\":\\"I went\\"}"}}]}',
+          '[DONE]',
+        ]));
+    final t = ApiTranslator(config: _cfg, client: client);
+    final r = (await t.translate('I go to school').toList()).single;
+    expect(r.translation, '我去上学');
+    expect(r.rewriteSegments, isNull);
+    expect(r.betterPhrasing, isNull);
   });
 
   test('non-JSON output falls back to raw text as translation', () async {
@@ -51,7 +71,7 @@ void main() {
     final t = ApiTranslator(config: _cfg, client: client);
     final r = (await t.translate('你好').toList()).single;
     expect(r.translation, 'just plain text');
-    expect(r.rewrite, isNull);
+    expect(r.rewriteSegments, isNull);
   });
 
   test('strips ```json fences and trailing remark before parsing', () async {

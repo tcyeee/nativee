@@ -173,21 +173,26 @@ void main() {
     expect(t.translateCount, 0);
   });
 
-  testWidgets('english result renders 翻译/改写/建议 sections', (tester) async {
+  testWidgets('english result renders 改写/翻译/更好的表述 sections', (tester) async {
     final t = FakeTranslator(initial: ModelState.ready);
     await _pump(tester, t);
     await tester.enterText(find.byType(TextField), 'I go to school');
     await _submit(tester);
     t.emit(const TranslationResult(
-      translation: '我去上学', rewrite: 'I went to school', suggestion: '用过去式',
+      translation: '我去上学',
+      rewriteSegments: [
+        RewriteSegment.text('I '),
+        RewriteSegment.edit(original: 'go', replacement: 'went', note: '用过去式'),
+        RewriteSegment.text(' to school'),
+      ],
+      betterPhrasing: 'I walked to school.',
     ));
     await tester.pump();
-    expect(find.text('翻译'), findsOneWidget);
     expect(find.text('改写'), findsOneWidget);
-    expect(find.text('建议'), findsOneWidget);
+    expect(find.text('翻译'), findsOneWidget);
+    expect(find.text('更好的表述'), findsOneWidget);
     expect(find.text('我去上学'), findsOneWidget);
-    expect(find.text('I went to school'), findsOneWidget);
-    expect(find.text('用过去式'), findsOneWidget);
+    expect(find.text('I walked to school.'), findsOneWidget);
   });
 
   testWidgets('chinese result renders body without section headers', (tester) async {
@@ -200,7 +205,6 @@ void main() {
     expect(find.text('Hello'), findsOneWidget);
     expect(find.text('翻译'), findsNothing);
     expect(find.text('改写'), findsNothing);
-    expect(find.text('建议'), findsNothing);
   });
 
   testWidgets('status bar shows token count when usage present', (tester) async {

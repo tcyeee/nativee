@@ -21,16 +21,35 @@ class TokenUsage {
   });
 }
 
-/// 解析后的翻译结果。中文输入仅 [translation];英文输入另含 [rewrite]/[suggestion]。
+/// 改写区的一个片段:要么是未改动原文 [text],
+/// 要么是一处改动([original]→[replacement] 带中文建议 [note])。
+class RewriteSegment {
+  final String? text;        // 未改动段
+  final String? original;    // 改动:原词
+  final String? replacement; // 改动:新词
+  final String? note;        // 改动:中文建议
+  const RewriteSegment.text(String this.text)
+      : original = null,
+        replacement = null,
+        note = null;
+  const RewriteSegment.edit({this.original, this.replacement, this.note})
+      : text = null;
+
+  bool get isEdit => text == null;
+  String get display => text ?? replacement ?? '';
+}
+
+/// 解析后的翻译结果。中文输入仅 [translation];
+/// 英文输入另含分段改写 [rewriteSegments]、更地道重写 [betterPhrasing]。
 class TranslationResult {
-  final String translation; // 翻译
-  final String? rewrite;    // 改写(仅英文输入)
-  final String? suggestion; // 建议(仅英文输入)
-  final TokenUsage? usage;  // 部分供应商可能不返回
+  final String translation;                    // 翻译
+  final List<RewriteSegment>? rewriteSegments; // 改写(分段,含痕迹;仅英文输入)
+  final String? betterPhrasing;                // 更好的表述(仅英文输入)
+  final TokenUsage? usage;                     // 部分供应商可能不返回
   const TranslationResult({
     required this.translation,
-    this.rewrite,
-    this.suggestion,
+    this.rewriteSegments,
+    this.betterPhrasing,
     this.usage,
   });
 }
