@@ -31,6 +31,15 @@ Future<void> _submit(WidgetTester tester) async {
   await tester.pump();
 }
 
+/// 模拟在输入框内按 Tab 切换翻译/IELTS 模式(输入框需已获得焦点)。
+Future<void> _tab(WidgetTester tester) async {
+  await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+  await tester.pump();
+}
+
+Finder _modePillText(String text) =>
+    find.descendant(of: find.byKey(const Key('modePill')), matching: find.text(text));
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -132,6 +141,62 @@ void main() {
     await tester.pump();
     expect(find.byIcon(Icons.swap_horiz), findsNothing);
     expect(find.byType(DropdownButton<String>), findsNothing);
+  });
+
+  group('翻译/IELTS 模式 (Tab 切换)', () {
+    testWidgets('默认显示翻译模式', (tester) async {
+      final t = FakeTranslator(initial: ModelState.ready);
+      await _pump(tester, t);
+      await tester.pump();
+      expect(_modePillText('翻译模式'), findsOneWidget);
+    });
+
+    testWidgets('Tab 把模式切到 IELTS', (tester) async {
+      final t = FakeTranslator(initial: ModelState.ready);
+      await _pump(tester, t);
+      await tester.enterText(find.byType(TextField), 'hello');
+      await _tab(tester);
+      expect(_modePillText('IELTS'), findsOneWidget);
+      expect(_modePillText('翻译模式'), findsNothing);
+    });
+
+    testWidgets('Tab 切换后立即用新模式重跑翻译', (tester) async {
+      final t = FakeTranslator(initial: ModelState.ready);
+      await _pump(tester, t);
+      await tester.enterText(find.byType(TextField), 'hello');
+      expect(t.translateCount, 0); // 仅输入不翻译
+      await _tab(tester);
+      expect(t.translateCount, 1);
+      expect(t.lastText, 'hello');
+      expect(t.lastMode, TranslationMode.ielts);
+    });
+
+    testWidgets('⌘+↵ 用当前(默认翻译)模式', (tester) async {
+      final t = FakeTranslator(initial: ModelState.ready);
+      await _pump(tester, t);
+      await tester.enterText(find.byType(TextField), '你好');
+      await _submit(tester);
+      expect(t.lastMode, TranslationMode.translate);
+    });
+
+    testWidgets('输入为空时 Tab 只切模式,不触发翻译', (tester) async {
+      final t = FakeTranslator(initial: ModelState.ready);
+      await _pump(tester, t);
+      await tester.enterText(find.byType(TextField), 'x');
+      await tester.enterText(find.byType(TextField), ''); // 清空但保留焦点
+      await _tab(tester);
+      expect(_modePillText('IELTS'), findsOneWidget);
+      expect(t.translateCount, 0);
+    });
+
+    testWidgets('启动模式取自 settings(记住上次)', (tester) async {
+      final s = await _settings(
+          const AppSettings(translationMode: TranslationMode.ielts));
+      final t = FakeTranslator(initial: ModelState.ready);
+      await _pump(tester, t, settings: s);
+      await tester.pump();
+      expect(_modePillText('IELTS'), findsOneWidget);
+    });
   });
 
   testWidgets('cmd+return flashes a "已发送" acknowledgement', (tester) async {
@@ -251,8 +316,8 @@ void main() {
     expect(find.textContaining('go → went'), findsOneWidget);
     expect(find.textContaining('用过去式'), findsOneWidget);
     expect(find.textContaining('every 后用单数'), findsOneWidget);
-    // 第二条建议以脚注号 ² 起头,与改写处同号。
-    expect(find.textContaining('²  days → day'), findsOneWidget);
+    // 第二条建议以普通序号 2. 起头,与改写处同号。
+    expect(find.textContaining('2. days → day'), findsOneWidget);
   });
 
   testWidgets('no suggestions section when rewrite has no edits', (tester) async {
@@ -320,5 +385,87 @@ void main() {
     ));
     await tester.pump();
     expect(find.textContaining('12 tokens'), findsOneWidget);
+  });
+
+  testWidgets('IELTS 流式时未到达区块显示骨架,字段到达后逐张替换', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.enterText(find.byType(TextField), 'I go to school');
+    await _tab(tester); // 切到 IELTS 并立即开始翻译
+    await tester.pump();
+
+    // 尚无任何字段:四个骨架齐全,且无真实「更好的表述」卡片。
+    expect(find.byKey(const Key('skeleton-better')), findsOneWidget);
+    expect(find.byKey(const Key('skeleton-rewrite')), findsOneWidget);
+    expect(find.byKey(const Key('skeleton-suggestions')), findsOneWidget);
+    expect(find.byKey(const Key('skeleton-translation')), findsOneWidget);
+    expect(find.text('更好的表述'), findsNothing);
+
+    // 「更好的表述」先到:卡片出现、对应骨架消失,其余骨架仍在。
+    t.emit(const TranslationResult(
+        translation: '', betterPhrasing: 'I attend school daily.'));
+    await tester.pump();
+    expect(find.text('更好的表述'), findsOneWidget);
+    expect(find.text('I attend school daily.'), findsOneWidget);
+    expect(find.byKey(const Key('skeleton-better')), findsNothing);
+    expect(find.byKey(const Key('skeleton-rewrite')), findsOneWidget);
+
+    // 全部到齐:骨架清空,改写/翻译卡片出现。
+    t.emit(const TranslationResult(
+      translation: '我去上学',
+      rewriteSegments: [
+        RewriteSegment.text('I '),
+        RewriteSegment.edit(original: 'go', replacement: 'went', note: '用过去式'),
+        RewriteSegment.text(' to school'),
+      ],
+      betterPhrasing: 'I attend school daily.',
+    ));
+    await tester.pump();
+    expect(find.byKey(const Key('skeleton-rewrite')), findsNothing);
+    expect(find.byKey(const Key('skeleton-suggestions')), findsNothing);
+    expect(find.byKey(const Key('skeleton-translation')), findsNothing);
+    expect(find.text('改写'), findsOneWidget);
+    expect(find.text('翻译'), findsOneWidget);
+  });
+
+  testWidgets('翻译结束后未到达的字段不显示骨架也不渲染', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.enterText(find.byType(TextField), 'Hello world');
+    await _tab(tester);
+    await tester.pump();
+    t.emit(const TranslationResult(
+        translation: '', betterPhrasing: 'Hello, world!'));
+    await tester.pump();
+    t.finish(); // 流结束 → isTranslating=false
+    await tester.pump();
+
+    expect(find.text('更好的表述'), findsOneWidget);
+    expect(find.byKey(const Key('skeleton-rewrite')), findsNothing);
+    expect(find.byKey(const Key('skeleton-suggestions')), findsNothing);
+    expect(find.byKey(const Key('skeleton-translation')), findsNothing);
+    expect(find.text('改写'), findsNothing);
+  });
+
+  testWidgets('IELTS 卡片顺序:更好的表述 在 改写、翻译 之前', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.enterText(find.byType(TextField), 'I go to school');
+    await _tab(tester);
+    t.emit(const TranslationResult(
+      translation: '我去上学',
+      rewriteSegments: [
+        RewriteSegment.text('I '),
+        RewriteSegment.edit(original: 'go', replacement: 'went', note: '用过去式'),
+        RewriteSegment.text(' to school'),
+      ],
+      betterPhrasing: 'I attend school daily.',
+    ));
+    await tester.pump();
+    final betterY = tester.getTopLeft(find.text('更好的表述')).dy;
+    final rewriteY = tester.getTopLeft(find.text('改写')).dy;
+    final transY = tester.getTopLeft(find.text('翻译')).dy;
+    expect(betterY, lessThan(rewriteY));
+    expect(rewriteY, lessThan(transY));
   });
 }

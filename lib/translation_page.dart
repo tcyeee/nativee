@@ -32,6 +32,7 @@ enum _SubmitFeedback { none, sent, emptyInput, notReady }
 class _TranslationPageState extends State<TranslationPage> {
   late Translator _translator;
   late AppSettings _builtFrom;
+  late TranslationMode _mode;
   final _inputController = TextEditingController();
   final _inputFocus = FocusNode();
 
@@ -47,6 +48,7 @@ class _TranslationPageState extends State<TranslationPage> {
   void initState() {
     super.initState();
     _builtFrom = widget.settings.value;
+    _mode = _builtFrom.translationMode;
     _translator = widget.translatorOverride ?? widget.factory(_builtFrom);
     _translator.state.addListener(_onStateChanged);
     _translator.ensureLoaded();
@@ -69,7 +71,10 @@ class _TranslationPageState extends State<TranslationPage> {
 
   void _onReturnFromSettings() {
     final next = widget.settings.value;
-    if (widget.translatorOverride != null || next == _builtFrom) {
+    // 仅当在线配置(baseUrl/key/model)变化才重建 translator;改主题、切翻译模式
+    // 等不触网的设置不该重置连接或清空结果。
+    if (widget.translatorOverride != null || next.online == _builtFrom.online) {
+      _builtFrom = next;
       setState(() {}); // 仅刷新状态栏/分隔线文案
       return;
     }
@@ -128,6 +133,20 @@ class _TranslationPageState extends State<TranslationPage> {
     });
   }
 
+  /// Tab 键:在 翻译 / IELTS 模式间切换。记住选择(写盘),并在已有输入时
+  /// 立即用新模式重跑。
+  void _toggleMode() {
+    final next =
+        _mode == TranslationMode.translate ? TranslationMode.ielts : TranslationMode.translate;
+    setState(() => _mode = next);
+    widget.settings.update(widget.settings.value.copyWith(translationMode: next));
+    unawaited(widget.settings.persist());
+    final text = _inputController.text;
+    if (text.trim().isNotEmpty && _modelState == ModelState.ready) {
+      _startTranslation(text);
+    }
+  }
+
   void _startTranslation(String text) {
     _sub?.cancel();
     _translator.cancel();
@@ -136,7 +155,7 @@ class _TranslationPageState extends State<TranslationPage> {
       _error = null;
       _isTranslating = true;
     });
-    _sub = _translator.translate(text).listen(
+    _sub = _translator.translate(text, mode: _mode).listen(
       (result) {
         if (mounted) setState(() => _result = result);
       },
@@ -180,6 +199,7 @@ class _TranslationPageState extends State<TranslationPage> {
                 result: _result,
                 error: _error,
                 isTranslating: _isTranslating,
+                mode: _mode,
               ),
             ),
             const SizedBox(height: 12),
@@ -189,6 +209,8 @@ class _TranslationPageState extends State<TranslationPage> {
               focusNode: _inputFocus,
               onChanged: _onInputChanged,
               onSubmit: _onSubmit,
+              mode: _mode,
+              onToggleMode: _toggleMode,
               hint: '在这里输入需要翻译的文字...',
               feedback: _feedback,
               maxHeight: MediaQuery.of(context).size.height * 0.3,
@@ -223,6 +245,8 @@ class _TextArea extends StatelessWidget {
   final FocusNode focusNode;
   final ValueChanged<String> onChanged;
   final VoidCallback onSubmit;
+  final TranslationMode mode;
+  final VoidCallback onToggleMode;
   final String hint;
   final _SubmitFeedback feedback;
 
@@ -235,6 +259,8 @@ class _TextArea extends StatelessWidget {
     required this.focusNode,
     required this.onChanged,
     required this.onSubmit,
+    required this.mode,
+    required this.onToggleMode,
     required this.hint,
     required this.feedback,
     required this.maxHeight,
@@ -265,6 +291,8 @@ class _TextArea extends StatelessWidget {
             child: CallbackShortcuts(
               bindings: {
                 const SingleActivator(LogicalKeyboardKey.enter, meta: true): onSubmit,
+                // 拦截 Tab(覆盖默认焦点跳转):在输入框内 Tab 切换翻译/IELTS 模式。
+                const SingleActivator(LogicalKeyboardKey.tab): onToggleMode,
               },
               child: TextField(
                 controller: controller,
@@ -287,6 +315,9 @@ class _TextArea extends StatelessWidget {
           const SizedBox(height: 8),
           Row(
             children: [
+              _ModePill(mode: mode, onTap: onToggleMode),
+              const SizedBox(width: 6),
+              Text('⇥ 切换', style: TextStyle(color: c.subtext, fontSize: 11)),
               const Spacer(),
               Text(label,
                   style: TextStyle(color: c.subtext, fontSize: 11, letterSpacing: 0.8)),
@@ -296,7 +327,7 @@ class _TextArea extends StatelessWidget {
                 style: TextStyle(color: c.subtext, fontSize: 11),
               ),
               const SizedBox(width: 10),
-              _FeedbackOrHint(feedback: feedback),
+              _FeedbackOrHint(feedback: feedback, mode: mode),
             ],
           ),
         ],
@@ -308,7 +339,8 @@ class _TextArea extends StatelessWidget {
 /// 输入区右下角:平时显示快捷键提示,⌘+↵ 后短暂显示提交反馈。
 class _FeedbackOrHint extends StatelessWidget {
   final _SubmitFeedback feedback;
-  const _FeedbackOrHint({required this.feedback});
+  final TranslationMode mode;
+  const _FeedbackOrHint({required this.feedback, required this.mode});
 
   @override
   Widget build(BuildContext context) {
@@ -319,7 +351,7 @@ class _FeedbackOrHint extends StatelessWidget {
       _SubmitFeedback.notReady => (c.red, '模型未就绪'),
       _SubmitFeedback.none => null,
     };
-    if (msg == null) return _ShortcutHint(color: c.subtext);
+    if (msg == null) return _ShortcutHint(color: c.subtext, mode: mode);
     return Text(
       msg.$2,
       style: TextStyle(color: msg.$1, fontSize: 11, fontWeight: FontWeight.w600),
@@ -327,13 +359,15 @@ class _FeedbackOrHint extends StatelessWidget {
   }
 }
 
-/// 输入区右下角的「⌘ + ↵ 翻译」提示。
+/// 输入区右下角的「⌘ + ↵ 翻译/优化」提示:动作词随模式而变。
 class _ShortcutHint extends StatelessWidget {
   final Color color;
-  const _ShortcutHint({required this.color});
+  final TranslationMode mode;
+  const _ShortcutHint({required this.color, required this.mode});
 
   @override
   Widget build(BuildContext context) {
+    final action = mode == TranslationMode.ielts ? '优化' : '翻译';
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -344,8 +378,41 @@ class _ShortcutHint extends StatelessWidget {
               fontWeight: FontWeight.w600,
             )),
         const SizedBox(width: 4),
-        Text('翻译', style: TextStyle(color: color, fontSize: 11)),
+        Text(action, style: TextStyle(color: color, fontSize: 11)),
       ],
+    );
+  }
+}
+
+/// 输入区左下角的模式 pill:显示当前模式,点击亦可切换(与 Tab 等效)。
+class _ModePill extends StatelessWidget {
+  final TranslationMode mode;
+  final VoidCallback onTap;
+  const _ModePill({required this.mode, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    final label = mode == TranslationMode.ielts ? 'IELTS' : '翻译模式';
+    return Tooltip(
+      message: 'Tab 切换模式',
+      child: InkWell(
+        key: const Key('modePill'),
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: c.accent.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: c.accent.withValues(alpha: 0.30)),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(color: c.accent, fontSize: 11, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -354,11 +421,13 @@ class _ResultArea extends StatelessWidget {
   final TranslationResult? result;
   final String? error;
   final bool isTranslating;
+  final TranslationMode mode;
 
   const _ResultArea({
     required this.result,
     required this.error,
     required this.isTranslating,
+    required this.mode,
   });
 
   @override
@@ -369,21 +438,15 @@ class _ResultArea extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Text('翻译结果',
-                  style: TextStyle(color: c.subtext, fontSize: 11, letterSpacing: 0.8)),
-              if (isTranslating) ...[
-                const SizedBox(width: 8),
-                SizedBox(
-                  width: 12,
-                  height: 12,
-                  child: CircularProgressIndicator(strokeWidth: 1.5, color: c.accent),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 8),
+          // 标题已去除;翻译进行中时仅留一个轻量转圈作进度反馈。
+          if (isTranslating) ...[
+            SizedBox(
+              width: 12,
+              height: 12,
+              child: CircularProgressIndicator(strokeWidth: 1.5, color: c.accent),
+            ),
+            const SizedBox(height: 8),
+          ],
           Expanded(child: SingleChildScrollView(child: _body(c))),
         ],
       ),
@@ -396,56 +459,129 @@ class _ResultArea extends StatelessWidget {
           style: TextStyle(color: c.red, fontSize: 15, height: 1.6));
     }
     final r = result;
+    // 雅思版式:已拿到 改写/更好的表述 任一字段,或正在以 IELTS 模式翻译
+    // (后者覆盖「字段尚未到达、result 仍为 null」的起始阶段,以便先铺骨架)。
+    final ielts = (r != null &&
+            (r.rewriteSegments != null || r.betterPhrasing != null)) ||
+        (isTranslating && mode == TranslationMode.ielts);
+    if (ielts) return _ieltsBody(c, r);
+
+    // 纯翻译版式。
     if (r == null) {
+      if (isTranslating) return _SkeletonCard(accent: c.green, lines: 2);
       return Text('翻译结果将在这里显示...',
           style: TextStyle(
-              color: c.subtext, fontSize: 15, height: 1.6, fontStyle: FontStyle.italic));
+              color: c.subtext,
+              fontSize: 15,
+              height: 1.6,
+              fontStyle: FontStyle.italic));
     }
-    // 中文输入:仅译文正文,不加标题。
-    if (r.rewriteSegments == null && r.betterPhrasing == null) {
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Text(r.translation,
-                style: TextStyle(color: c.green, fontSize: 15, height: 1.6)),
-          ),
-          const SizedBox(width: 8),
-          _CopyButton(text: r.translation),
-        ],
-      );
-    }
-    // 英文输入:改写(痕迹)→ 建议(脚注)→ 翻译 → 更好的表述。
-    final segs = r.rewriteSegments;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Text(r.translation,
+              style: TextStyle(color: c.green, fontSize: 15, height: 1.6)),
+        ),
+        const SizedBox(width: 8),
+        _CopyButton(text: r.translation),
+      ],
+    );
+  }
+
+  /// 雅思版式:更好的表述 → 改写 → 建议 → 翻译。
+  /// 每个槽位:数据已到则渲染真实卡片,否则在翻译进行中铺骨架。
+  Widget _ieltsBody(AppColors c, TranslationResult? r) {
+    final segs = r?.rewriteSegments;
     final edits = segs == null
         ? const <RewriteSegment>[]
         : segs.where((s) => s.isEdit).toList();
+    final better = r?.betterPhrasing;
+    final translation = r?.translation ?? '';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (segs != null) _RewriteSection(segments: segs),
-        if (edits.isNotEmpty) _SuggestionsSection(edits: edits),
-        _Section(label: '翻译', body: r.translation, color: c.green),
-        if (r.betterPhrasing != null)
-          _Section(label: '更好的表述', body: r.betterPhrasing!, color: c.text),
+        // 更好的表述(置顶)
+        if (better != null)
+          _Section(label: '更好的表述', body: better, color: c.text, accent: c.red)
+        else if (isTranslating)
+          _SkeletonCard(key: const Key('skeleton-better'), accent: c.red, lines: 2),
+        // 改写
+        if (segs != null)
+          _RewriteSection(segments: segs)
+        else if (isTranslating)
+          _SkeletonCard(key: const Key('skeleton-rewrite'), accent: c.accent, lines: 2),
+        // 建议(改写就位且有改动才显示;改写未到时铺骨架)
+        if (segs != null && edits.isNotEmpty)
+          _SuggestionsSection(edits: edits)
+        else if (segs == null && isTranslating)
+          _SkeletonCard(key: const Key('skeleton-suggestions'), accent: c.yellow, lines: 2),
+        // 翻译
+        if (translation.isNotEmpty)
+          _Section(label: '翻译', body: translation, color: c.green, accent: c.green)
+        else if (isTranslating)
+          _SkeletonCard(key: const Key('skeleton-translation'), accent: c.green, lines: 1),
       ],
     );
   }
 }
 
-/// 结果区的一节:小标题 + 正文。
-class _Section extends StatelessWidget {
-  final String label;
-  final String body;
-  final Color color;
-  const _Section({required this.label, required this.body, required this.color});
+/// 骨架屏占位:外形与 [_card] 一致(同 accent 底色/描边),内部用灰条表示
+/// 尚未到达的内容。仅在翻译进行中显示。
+class _SkeletonCard extends StatelessWidget {
+  final Color accent;
+  final int lines;
+  const _SkeletonCard({super.key, required this.accent, this.lines = 2});
 
   @override
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(
+    return _card(
+      accent,
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _bar(c.overlay, width: 56, height: 9), // 标题占位
+          const SizedBox(height: 10),
+          for (var i = 0; i < lines; i++) ...[
+            _bar(c.overlay, width: double.infinity, height: 12),
+            if (i != lines - 1) const SizedBox(height: 8),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _bar(Color color, {required double width, required double height}) =>
+      Container(
+        width: width,
+        height: height,
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(4),
+        ),
+      );
+}
+
+/// 结果区的一节:小标题 + 正文,整体包进带色卡片。
+class _Section extends StatelessWidget {
+  final String label;
+  final String body;
+  final Color color;
+  final Color accent;
+  const _Section({
+    required this.label,
+    required this.body,
+    required this.color,
+    required this.accent,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    return _card(
+      accent,
+      Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _sectionHeader(c, label, body),
@@ -456,6 +592,18 @@ class _Section extends StatelessWidget {
     );
   }
 }
+
+/// 把一节内容包进带色卡片:[accent] 决定卡片底色与描边,使各区域一眼可区分。
+Widget _card(Color accent, Widget child) => Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: accent.withValues(alpha: 0.22)),
+      ),
+      child: child,
+    );
 
 /// 结果区每一节的小标题行:标题 + 右侧复制按钮(复制 [copyText])。
 Widget _sectionHeader(AppColors c, String label, String copyText) => Row(
@@ -502,9 +650,9 @@ class _RewriteSection extends StatelessWidget {
       ));
     }
     final rewritten = segments.map((s) => s.display).join();
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(
+    return _card(
+      c.accent,
+      Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _sectionHeader(c, '改写', rewritten),
@@ -533,9 +681,9 @@ class _SuggestionsSection extends StatelessWidget {
     final lines = [
       for (var i = 0; i < edits.length; i++) _suggestionLine(i + 1, edits[i]),
     ];
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(
+    return _card(
+      c.yellow,
+      Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _sectionHeader(c, '建议', lines.join('\n')),
@@ -554,12 +702,12 @@ class _SuggestionsSection extends StatelessWidget {
   }
 }
 
-/// 一条建议文案:「² days → day  ——  every 后用单数」。
+/// 一条建议文案:「2. days → day  ——  every 后用单数」。序号用普通数字。
 String _suggestionLine(int n, RewriteSegment e) {
   final from = e.original ?? '';
   final to = e.replacement ?? '';
   final note = e.note ?? '';
-  return '${_superscript(n)}  $from → $to  ——  $note';
+  return '$n. $from → $to  ——  $note';
 }
 
 const _superscriptDigits = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
