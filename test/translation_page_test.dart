@@ -195,6 +195,43 @@ void main() {
     expect(find.text('I walked to school.'), findsOneWidget);
   });
 
+  testWidgets('rewrite section shows strikethrough original, highlighted replacement, footnote', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.enterText(find.byType(TextField), 'I go to school');
+    await _submit(tester);
+    t.emit(const TranslationResult(
+      translation: '我去上学',
+      rewriteSegments: [
+        RewriteSegment.text('I '),
+        RewriteSegment.edit(original: 'go', replacement: 'went', note: '用过去式'),
+        RewriteSegment.text(' to school'),
+      ],
+    ));
+    await tester.pump();
+
+    final rich = tester.widget<RichText>(find.descendant(
+      of: find.byKey(const Key('rewrite-rich')),
+      matching: find.byType(RichText),
+    ));
+    final spans = <TextSpan>[];
+    rich.text.visitChildren((s) {
+      if (s is TextSpan) spans.add(s);
+      return true;
+    });
+    expect(
+      spans.any((s) =>
+          s.text == 'go' && s.style?.decoration == TextDecoration.lineThrough),
+      isTrue,
+    );
+    expect(
+      spans.any((s) =>
+          s.text == 'went' && s.style?.fontWeight == FontWeight.w600),
+      isTrue,
+    );
+    expect(rich.text.toPlainText(), contains('¹'));
+  });
+
   testWidgets('chinese result renders body without section headers', (tester) async {
     final t = FakeTranslator(initial: ModelState.ready);
     await _pump(tester, t);

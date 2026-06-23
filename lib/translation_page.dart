@@ -411,12 +411,7 @@ class _ResultArea extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (segs != null)
-          _Section(
-            label: '改写',
-            body: segs.map((s) => s.display).join(),
-            color: c.text,
-          ),
+        if (segs != null) _RewriteSection(segments: segs),
         _Section(label: '翻译', body: r.translation, color: c.green),
         if (r.betterPhrasing != null)
           _Section(label: '更好的表述', body: r.betterPhrasing!, color: c.text),
@@ -449,6 +444,68 @@ class _Section extends StatelessWidget {
     );
   }
 }
+
+/// 改写区:遍历片段拼出「划除线原词 + 高亮新词 + 上标脚注号」的富文本。
+class _RewriteSection extends StatelessWidget {
+  final List<RewriteSegment> segments;
+  const _RewriteSection({required this.segments});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    final spans = <TextSpan>[];
+    var n = 0;
+    for (final s in segments) {
+      if (!s.isEdit) {
+        spans.add(TextSpan(text: s.text, style: TextStyle(color: c.text)));
+        continue;
+      }
+      n++;
+      final original = s.original;
+      if (original != null && original.isNotEmpty) {
+        spans.add(TextSpan(
+          text: original,
+          style: TextStyle(
+              color: c.subtext, decoration: TextDecoration.lineThrough),
+        ));
+        spans.add(const TextSpan(text: ' '));
+      }
+      spans.add(TextSpan(
+        text: s.replacement ?? '',
+        style: TextStyle(color: c.green, fontWeight: FontWeight.w600),
+      ));
+      spans.add(TextSpan(
+        text: _superscript(n),
+        style: TextStyle(color: c.subtext),
+      ));
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('改写',
+              style:
+                  TextStyle(color: c.subtext, fontSize: 11, letterSpacing: 0.8)),
+          const SizedBox(height: 4),
+          Text.rich(
+            TextSpan(
+              style: const TextStyle(fontSize: 15, height: 1.6),
+              children: spans,
+            ),
+            key: const Key('rewrite-rich'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+const _superscriptDigits = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
+
+/// 把整数转成上标 Unicode 字符(脚注号),如 12 -> '¹²'。
+String _superscript(int n) =>
+    n.toString().split('').map((d) => _superscriptDigits[int.parse(d)]).join();
 
 class _StatusBar extends StatelessWidget {
   final OnlineConfig online;
