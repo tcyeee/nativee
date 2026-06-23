@@ -232,6 +232,43 @@ void main() {
     expect(rich.text.toPlainText(), contains('¹'));
   });
 
+  testWidgets('suggestions section lists numbered notes matching rewrite', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.enterText(find.byType(TextField), 'I go to school every days');
+    await _submit(tester);
+    t.emit(const TranslationResult(
+      translation: '我每天去上学',
+      rewriteSegments: [
+        RewriteSegment.text('I '),
+        RewriteSegment.edit(original: 'go', replacement: 'went', note: '用过去式'),
+        RewriteSegment.text(' to school every '),
+        RewriteSegment.edit(original: 'days', replacement: 'day', note: 'every 后用单数'),
+      ],
+    ));
+    await tester.pump();
+    expect(find.text('建议'), findsOneWidget);
+    expect(find.textContaining('go → went'), findsOneWidget);
+    expect(find.textContaining('用过去式'), findsOneWidget);
+    expect(find.textContaining('every 后用单数'), findsOneWidget);
+    // 第二条建议以脚注号 ² 起头,与改写处同号。
+    expect(find.textContaining('²  days → day'), findsOneWidget);
+  });
+
+  testWidgets('no suggestions section when rewrite has no edits', (tester) async {
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.enterText(find.byType(TextField), 'It is fine.');
+    await _submit(tester);
+    t.emit(const TranslationResult(
+      translation: '没问题。',
+      rewriteSegments: [RewriteSegment.text('It is fine.')],
+      betterPhrasing: 'It is fine.',
+    ));
+    await tester.pump();
+    expect(find.text('建议'), findsNothing);
+  });
+
   testWidgets('chinese result renders body without section headers', (tester) async {
     final t = FakeTranslator(initial: ModelState.ready);
     await _pump(tester, t);
@@ -242,6 +279,7 @@ void main() {
     expect(find.text('Hello'), findsOneWidget);
     expect(find.text('翻译'), findsNothing);
     expect(find.text('改写'), findsNothing);
+    expect(find.text('建议'), findsNothing);
   });
 
   testWidgets('status bar shows token count when usage present', (tester) async {

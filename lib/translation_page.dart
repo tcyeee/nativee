@@ -406,12 +406,16 @@ class _ResultArea extends StatelessWidget {
       return Text(r.translation,
           style: TextStyle(color: c.green, fontSize: 15, height: 1.6));
     }
-    // 英文输入:分块展示(改写痕迹/建议在后续任务增强)。
+    // 英文输入:改写(痕迹)→ 建议(脚注)→ 翻译 → 更好的表述。
     final segs = r.rewriteSegments;
+    final edits = segs == null
+        ? const <RewriteSegment>[]
+        : segs.where((s) => s.isEdit).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (segs != null) _RewriteSection(segments: segs),
+        if (edits.isNotEmpty) _SuggestionsSection(edits: edits),
         _Section(label: '翻译', body: r.translation, color: c.green),
         if (r.betterPhrasing != null)
           _Section(label: '更好的表述', body: r.betterPhrasing!, color: c.text),
@@ -499,6 +503,45 @@ class _RewriteSection extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 建议区:对每处改动按序编号,号码与改写区上标脚注号一致。
+class _SuggestionsSection extends StatelessWidget {
+  final List<RewriteSegment> edits;
+  const _SuggestionsSection({required this.edits});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('建议',
+              style:
+                  TextStyle(color: c.subtext, fontSize: 11, letterSpacing: 0.8)),
+          const SizedBox(height: 4),
+          for (var i = 0; i < edits.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                _suggestionLine(i + 1, edits[i]),
+                style: TextStyle(color: c.subtext, fontSize: 14, height: 1.5),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 一条建议文案:「² days → day  ——  every 后用单数」。
+String _suggestionLine(int n, RewriteSegment e) {
+  final from = e.original ?? '';
+  final to = e.replacement ?? '';
+  final note = e.note ?? '';
+  return '${_superscript(n)}  $from → $to  ——  $note';
 }
 
 const _superscriptDigits = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
