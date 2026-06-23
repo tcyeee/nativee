@@ -10,7 +10,7 @@ class MainFlutterWindow: NSWindow {
       NSRect(
         x: windowFrame.origin.x,
         y: windowFrame.origin.y,
-        width: 1120,
+        width: 747,
         height: 960
       ),
       display: true

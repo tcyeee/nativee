@@ -403,8 +403,17 @@ class _ResultArea extends StatelessWidget {
     }
     // 中文输入:仅译文正文,不加标题。
     if (r.rewriteSegments == null && r.betterPhrasing == null) {
-      return Text(r.translation,
-          style: TextStyle(color: c.green, fontSize: 15, height: 1.6));
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Text(r.translation,
+                style: TextStyle(color: c.green, fontSize: 15, height: 1.6)),
+          ),
+          const SizedBox(width: 8),
+          _CopyButton(text: r.translation),
+        ],
+      );
     }
     // 英文输入:改写(痕迹)→ 建议(脚注)→ 翻译 → 更好的表述。
     final segs = r.rewriteSegments;
@@ -439,8 +448,7 @@ class _Section extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label,
-              style: TextStyle(color: c.subtext, fontSize: 11, letterSpacing: 0.8)),
+          _sectionHeader(c, label, body),
           const SizedBox(height: 4),
           Text(body, style: TextStyle(color: color, fontSize: 15, height: 1.6)),
         ],
@@ -448,6 +456,16 @@ class _Section extends StatelessWidget {
     );
   }
 }
+
+/// 结果区每一节的小标题行:标题 + 右侧复制按钮(复制 [copyText])。
+Widget _sectionHeader(AppColors c, String label, String copyText) => Row(
+      children: [
+        Text(label,
+            style: TextStyle(color: c.subtext, fontSize: 11, letterSpacing: 0.8)),
+        const Spacer(),
+        _CopyButton(text: copyText),
+      ],
+    );
 
 /// 改写区:遍历片段拼出「划除线原词 + 高亮新词 + 上标脚注号」的富文本。
 class _RewriteSection extends StatelessWidget {
@@ -483,14 +501,13 @@ class _RewriteSection extends StatelessWidget {
         style: TextStyle(color: c.subtext),
       ));
     }
+    final rewritten = segments.map((s) => s.display).join();
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('改写',
-              style:
-                  TextStyle(color: c.subtext, fontSize: 11, letterSpacing: 0.8)),
+          _sectionHeader(c, '改写', rewritten),
           const SizedBox(height: 4),
           Text.rich(
             TextSpan(
@@ -513,14 +530,15 @@ class _SuggestionsSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
+    final lines = [
+      for (var i = 0; i < edits.length; i++) _suggestionLine(i + 1, edits[i]),
+    ];
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('建议',
-              style:
-                  TextStyle(color: c.subtext, fontSize: 11, letterSpacing: 0.8)),
+          _sectionHeader(c, '建议', lines.join('\n')),
           const SizedBox(height: 4),
           for (var i = 0; i < edits.length; i++)
             Padding(
@@ -549,6 +567,52 @@ const _superscriptDigits = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷',
 /// 把整数转成上标 Unicode 字符(脚注号),如 12 -> '¹²'。
 String _superscript(int n) =>
     n.toString().split('').map((d) => _superscriptDigits[int.parse(d)]).join();
+
+/// 复制按钮:点击把对应文本写入剪贴板,短暂显示 ✓ 反馈。
+class _CopyButton extends StatefulWidget {
+  final String text;
+  const _CopyButton({required this.text});
+
+  @override
+  State<_CopyButton> createState() => _CopyButtonState();
+}
+
+class _CopyButtonState extends State<_CopyButton> {
+  bool _copied = false;
+  Timer? _timer;
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: widget.text));
+    _timer?.cancel();
+    setState(() => _copied = true);
+    _timer = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    return Tooltip(
+      message: _copied ? '已复制' : '复制',
+      child: InkResponse(
+        onTap: _copy,
+        radius: 16,
+        child: Icon(
+          _copied ? Icons.check : Icons.copy_outlined,
+          size: 15,
+          color: _copied ? c.green : c.subtext,
+        ),
+      ),
+    );
+  }
+}
 
 class _StatusBar extends StatelessWidget {
   final OnlineConfig online;

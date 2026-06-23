@@ -282,6 +282,33 @@ void main() {
     expect(find.text('建议'), findsNothing);
   });
 
+  testWidgets('copy button writes the translation to the clipboard', (tester) async {
+    String? clipboard;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      },
+    );
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null));
+
+    final t = FakeTranslator(initial: ModelState.ready);
+    await _pump(tester, t);
+    await tester.enterText(find.byType(TextField), '你好');
+    await _submit(tester);
+    t.emit(const TranslationResult(translation: 'Hello'));
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.copy_outlined));
+    await tester.pump();
+    expect(clipboard, 'Hello');
+    expect(find.byIcon(Icons.check), findsOneWidget);
+  });
+
   testWidgets('status bar shows token count when usage present', (tester) async {
     final t = FakeTranslator(initial: ModelState.ready);
     await _pump(tester, t);
