@@ -17,12 +17,12 @@ void main() {
     expect(p, contains('你好'));
   });
 
-  test('英文路径 prompt 要求 JSON 含 翻译/改写/建议 与原文', () {
+  test('英文路径 prompt 要求 JSON 含 翻译/改写/更好的表述 与原文', () {
     final p = buildTranslationPrompt('I goed to school');
     expect(p, contains('JSON'));
     expect(p, contains('翻译'));
     expect(p, contains('改写'));
-    expect(p, contains('建议'));
+    expect(p, contains('更好的表述'));
     expect(p, contains('I goed to school'));
   });
 
@@ -40,7 +40,8 @@ void main() {
     expect(m.first.role, 'system');
     expect(m.first.content, contains('雅思'));
     expect(m.first.content, contains('JSON'));
-    expect(m.first.content, contains('建议'));
+    expect(m.first.content, contains('改写'));
+    expect(m.first.content, contains('更好的表述'));
     expect(m.last.role, 'user');
     expect(m.last.content, 'Hello');
   });
