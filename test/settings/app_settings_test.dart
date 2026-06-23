@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativee/settings/app_settings.dart';
+import 'package:nativee/translation/translator.dart';
 
 void main() {
   test('defaults: empty online config', () {
@@ -53,5 +54,13 @@ void main() {
         isNot(const AppSettings(provider: ApiProvider.openai)));
     expect(const AppSettings(themeMode: ThemeMode.light),
         isNot(const AppSettings(themeMode: ThemeMode.dark)));
+  });
+
+  test('translationMode defaults to translate, round-trips via copyWith, affects ==', () {
+    expect(const AppSettings().translationMode, TranslationMode.translate);
+    final s = const AppSettings().copyWith(translationMode: TranslationMode.ielts);
+    expect(s.translationMode, TranslationMode.ielts);
+    expect(const AppSettings(translationMode: TranslationMode.translate),
+        isNot(const AppSettings(translationMode: TranslationMode.ielts)));
   });
 }

@@ -9,6 +9,7 @@ class FakeTranslator implements Translator {
   int cancelCount = 0;
   int translateCount = 0;
   String? lastText;
+  TranslationMode? lastMode;
 
   FakeTranslator({ModelState initial = ModelState.ready})
       : _state = ValueNotifier(initial);
@@ -22,9 +23,10 @@ class FakeTranslator implements Translator {
   Future<void> ensureLoaded() async {}
 
   @override
-  Stream<TranslationResult> translate(String text) {
+  Stream<TranslationResult> translate(String text, {required TranslationMode mode}) {
     translateCount++;
     lastText = text;
+    lastMode = mode;
     _current = StreamController<TranslationResult>();
     return _current!.stream;
   }

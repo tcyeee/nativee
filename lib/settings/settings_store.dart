@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../translation/translator.dart' show TranslationMode;
 import 'app_settings.dart';
 
 /// 密钥存储抽象,便于测试。生产实现包 flutter_secure_storage。
@@ -36,6 +37,7 @@ class KeychainSecretStore implements SecretStore {
 /// 避免每次启动都因 ad-hoc 签名而弹出系统密码框 —— 未配置在线密钥时启动零钥匙串访问。
 class SettingsStore {
   static const _kThemeMode = 'settings.themeMode';
+  static const _kTranslationMode = 'settings.translationMode';
   static const _kProvider = 'settings.provider';
 
   final SharedPreferences _prefs;
@@ -55,6 +57,10 @@ class SettingsStore {
       'dark' => ThemeMode.dark,
       _ => ThemeMode.system,
     };
+    final translationMode = switch (_prefs.getString(_kTranslationMode)) {
+      'ielts' => TranslationMode.ielts,
+      _ => TranslationMode.translate,
+    };
     final provider = _providerFromName(_prefs.getString(_kProvider));
 
     final providers = <ApiProvider, ProviderConfig>{};
@@ -70,6 +76,7 @@ class SettingsStore {
 
     return AppSettings(
       themeMode: themeMode,
+      translationMode: translationMode,
       provider: provider,
       providers: providers,
     );
@@ -77,6 +84,7 @@ class SettingsStore {
 
   Future<void> save(AppSettings s) async {
     await _prefs.setString(_kThemeMode, s.themeMode.name);
+    await _prefs.setString(_kTranslationMode, s.translationMode.name);
     await _prefs.setString(_kProvider, s.provider.name);
 
     for (final p in ApiProvider.values) {

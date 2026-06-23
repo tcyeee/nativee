@@ -30,7 +30,7 @@ class ApiTranslator implements Translator {
   }
 
   @override
-  Stream<TranslationResult> translate(String text) {
+  Stream<TranslationResult> translate(String text, {required TranslationMode mode}) {
     if (text.trim().isEmpty) return const Stream<TranslationResult>.empty();
     if (!_config.isComplete) {
       return Stream<TranslationResult>.error(TranslationException('请在设置中配置在线 API'));
@@ -38,11 +38,12 @@ class ApiTranslator implements Translator {
     _cleanup();
     final out = StreamController<TranslationResult>();
     _out = out;
-    _send(text, out);
+    _send(text, mode, out);
     return out.stream;
   }
 
-  Future<void> _send(String text, StreamController<TranslationResult> out) async {
+  Future<void> _send(
+      String text, TranslationMode mode, StreamController<TranslationResult> out) async {
     http.StreamedResponse resp;
     try {
       final req = http.Request('POST', Uri.parse('${_config.baseUrl}/chat/completions'))
@@ -51,7 +52,7 @@ class ApiTranslator implements Translator {
         ..headers['Accept'] = 'text/event-stream'
         ..body = jsonEncode({
           'model': _config.model,
-          'messages': [for (final m in buildTranslationMessages(text)) m.toJson()],
+          'messages': [for (final m in buildTranslationMessages(text, mode)) m.toJson()],
           'stream': true,
           'stream_options': {'include_usage': true},
         });
@@ -71,12 +72,22 @@ class ApiTranslator implements Translator {
 
     final buf = StringBuffer();
     TokenUsage? usage;
+    var emittedFields = 0; // 已渐进发射过的「闭合顶层字段」数,只在变多时再发
     _sub = resp.stream.transform(utf8.decoder).transform(const LineSplitter()).listen(
       (line) {
         if (_out != out || out.isClosed) return;
         final ev = _parseLine(line);
         if (ev == null) return;
-        if (ev.content != null) buf.write(ev.content);
+        if (ev.content != null) {
+          buf.write(ev.content);
+          // 渐进渲染:某个顶层字段一旦闭合,立即把已闭合部分推给 UI。
+          final fields = parseClosedTopLevelFields(buf.toString());
+          if (fields.length > emittedFields) {
+            emittedFields = fields.length;
+            final partial = translationResultFromFields(fields, usage);
+            if (partial != null) out.add(partial);
+          }
+        }
         if (ev.usage != null) usage = ev.usage;
       },
       onError: (Object _) {
@@ -175,6 +186,137 @@ TranslationResult parseTranslationResult(String raw, TokenUsage? usage) {
   }
   // 降级:用去围栏后的文本,避免把 ```json 标记暴露给用户。
   return TranslationResult(translation: cleaned, usage: usage);
+}
+
+/// 用「已闭合字段」构造一次中间结果(渐进渲染用)。
+/// 没有任何可展示字段时返回 null;翻译尚未闭合时用空串占位
+/// (UI 据 [TranslationResult] 的 rewriteSegments/betterPhrasing 区分中英版式)。
+TranslationResult? translationResultFromFields(
+  Map<String, dynamic> fields,
+  TokenUsage? usage,
+) {
+  final t = fields['翻译'];
+  final translation = t is String ? t : null;
+  final segs = _parseSegments(fields['改写']);
+  final better = _nonEmptyString(fields['更好的表述']);
+  if ((translation == null || translation.isEmpty) && segs == null && better == null) {
+    return null;
+  }
+  return TranslationResult(
+    translation: translation ?? '',
+    rewriteSegments: segs,
+    betterPhrasing: better,
+    usage: usage,
+  );
+}
+
+/// 从一段「可能尚未写完」的 JSON 对象文本中,提取所有**已闭合**的顶层键值对。
+/// 流式场景下,某字段的值一旦闭合即可解析展示;遇到第一个未闭合处即停止。
+/// 非对象 / 无任何闭合字段时返回空 map。
+Map<String, dynamic> parseClosedTopLevelFields(String raw) {
+  final s = _stripJsonFences(raw);
+  final out = <String, dynamic>{};
+  final n = s.length;
+  var i = _skipWs(s, 0);
+  if (i >= n || s[i] != '{') return out;
+  i++; // 吃掉 '{'
+  while (true) {
+    i = _skipWs(s, i);
+    if (i >= n || s[i] == '}') break;
+    if (s[i] != '"') break; // 期望键的起始引号
+    final key = _scanString(s, i);
+    if (key == null) break; // 键未闭合
+    i = _skipWs(s, key.end);
+    if (i >= n || s[i] != ':') break;
+    i = _skipWs(s, i + 1);
+    if (i >= n) break;
+    final end = _scanValueEnd(s, i);
+    if (end == null) break; // 值未闭合,后续皆不完整
+    try {
+      out[key.value] = jsonDecode(s.substring(i, end));
+    } catch (_) {
+      break;
+    }
+    i = _skipWs(s, end);
+    if (i < n && s[i] == ',') {
+      i++;
+      continue;
+    }
+    break; // '}' 或还没来更多内容
+  }
+  return out;
+}
+
+int _skipWs(String s, int i) {
+  while (i < s.length) {
+    final c = s.codeUnitAt(i);
+    if (c != 0x20 && c != 0x09 && c != 0x0a && c != 0x0d) break;
+    i++;
+  }
+  return i;
+}
+
+/// 从 [start]('"') 起扫一个 JSON 字符串;闭合则返回其解码值与结束位置,否则 null。
+({String value, int end})? _scanString(String s, int start) {
+  final n = s.length;
+  var i = start + 1;
+  while (i < n) {
+    final ch = s[i];
+    if (ch == r'\') {
+      i += 2;
+      continue;
+    }
+    if (ch == '"') {
+      try {
+        return (value: jsonDecode(s.substring(start, i + 1)) as String, end: i + 1);
+      } catch (_) {
+        return null;
+      }
+    }
+    i++;
+  }
+  return null;
+}
+
+/// 从 [start] 起扫一个 JSON 值;闭合则返回结束位置(后一位),否则 null。
+/// 顶层值仅会是 string / array / object,数字/字面量从简处理。
+int? _scanValueEnd(String s, int start) {
+  final n = s.length;
+  final ch = s[start];
+  if (ch == '"') return _scanString(s, start)?.end;
+  if (ch == '{' || ch == '[') {
+    var depth = 0;
+    var inStr = false;
+    var i = start;
+    while (i < n) {
+      final c = s[i];
+      if (inStr) {
+        if (c == r'\') {
+          i += 2;
+          continue;
+        }
+        if (c == '"') inStr = false;
+        i++;
+        continue;
+      }
+      if (c == '"') {
+        inStr = true;
+      } else if (c == '{' || c == '[') {
+        depth++;
+      } else if (c == '}' || c == ']') {
+        depth--;
+        if (depth == 0) return i + 1;
+      }
+      i++;
+    }
+    return null;
+  }
+  // 数字 / true / false / null:扫到分隔符;未遇到则可能未写完。
+  var i = start;
+  while (i < n && s[i] != ',' && s[i] != '}' && s[i] != ']') {
+    i++;
+  }
+  return i >= n ? null : i;
 }
 
 /// 把「改写」字段解析为片段列表;非数组/空 → null。

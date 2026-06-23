@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart' show ThemeMode;
+import '../translation/translator.dart' show TranslationMode;
 
 /// 在线 API 供应商。custom 表示用户手填 Base URL/模型。
 enum ApiProvider { deepseek, openai, custom }
@@ -83,14 +84,16 @@ class OnlineConfig {
   int get hashCode => Object.hash(baseUrl, apiKey, model);
 }
 
-/// App 设置:主题模式 + 当前供应商 + 各供应商配置。
+/// App 设置:主题模式 + 翻译意图模式 + 当前供应商 + 各供应商配置。
 class AppSettings {
   final ThemeMode themeMode;
+  final TranslationMode translationMode;
   final ApiProvider provider;
   final Map<ApiProvider, ProviderConfig> providers;
 
   const AppSettings({
     this.themeMode = ThemeMode.system,
+    this.translationMode = TranslationMode.translate,
     this.provider = ApiProvider.deepseek,
     this.providers = const {},
   });
@@ -124,11 +127,13 @@ class AppSettings {
 
   AppSettings copyWith({
     ThemeMode? themeMode,
+    TranslationMode? translationMode,
     ApiProvider? provider,
     Map<ApiProvider, ProviderConfig>? providers,
   }) =>
       AppSettings(
         themeMode: themeMode ?? this.themeMode,
+        translationMode: translationMode ?? this.translationMode,
         provider: provider ?? this.provider,
         providers: providers ?? this.providers,
       );
@@ -141,12 +146,14 @@ class AppSettings {
   bool operator ==(Object other) =>
       other is AppSettings &&
       other.themeMode == themeMode &&
+      other.translationMode == translationMode &&
       other.provider == provider &&
       _providersEqual(other.providers, providers);
 
   @override
   int get hashCode => Object.hash(
         themeMode,
+        translationMode,
         provider,
         Object.hashAllUnordered(providers.entries.map((e) => Object.hash(e.key, e.value))),
       );

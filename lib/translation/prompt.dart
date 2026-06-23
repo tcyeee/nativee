@@ -19,7 +19,7 @@ const _enToZhInstruction =
     '{"翻译": "<the Chinese translation>"}';
 
 const _ieltsInstruction =
-    '你是一位资深雅思(IELTS)口语与写作考官。用户会给你一段英文。'
+    '你是一位资深雅思(IELTS)口语与写作考官。用户会给你一段文本(通常是英文)。'
     '只输出一个 JSON 对象,不要 markdown 代码块,不要额外文字。'
     '请严格按下面的字段顺序输出(更好的表述 在前、改写 居中、翻译 在后),'
     '这样前端可以在每个字段闭合时立即渲染,最有价值的「更好的表述」最先出现:\n'

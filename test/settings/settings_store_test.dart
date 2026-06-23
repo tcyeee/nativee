@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nativee/settings/app_settings.dart';
 import 'package:nativee/settings/settings_store.dart';
+import 'package:nativee/translation/translator.dart';
 import '../support/fake_secret_store.dart';
 
 void main() {
@@ -63,6 +64,13 @@ void main() {
         provider: ApiProvider.custom, baseUrl: 'u', apiKey: 'sk-secret', model: 'm'));
     final prefValues = prefs.getKeys().map(prefs.get).toList();
     expect(prefValues.contains('sk-secret'), isFalse);
+  });
+
+  test('translationMode round-trips (defaults to translate when unset)', () async {
+    final store = await build();
+    expect((await store.load()).translationMode, TranslationMode.translate);
+    await store.save(const AppSettings(translationMode: TranslationMode.ielts));
+    expect((await store.load()).translationMode, TranslationMode.ielts);
   });
 
   test('clearing api key deletes it from secret store', () async {

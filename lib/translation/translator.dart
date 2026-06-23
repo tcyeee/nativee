@@ -2,6 +2,11 @@ import 'package:flutter/foundation.dart';
 
 enum ModelState { loading, ready, error }
 
+/// 翻译意图,由输入区 Tab 键显式切换(取代旧的按语言自动判断):
+/// - [translate] 纯翻译:中↔英,方向仍按输入语言自动判断;
+/// - [ielts] 雅思优化:改写/建议/译文/更地道重写(为英文输入设计)。
+enum TranslationMode { translate, ielts }
+
 class TranslationException implements Exception {
   final String message;
   TranslationException(this.message);
@@ -62,10 +67,10 @@ abstract class Translator {
   /// 启动时调用。配置不完整时把 state 置 error。
   Future<void> ensureLoaded();
 
-  /// 翻译:自动检测输入语言(中文→英文;英文→雅思优化)。
+  /// 按 [mode] 翻译:translate 纯翻译(方向按语言自动判断),ielts 雅思优化。
   /// 末尾发射一次 [TranslationResult] 后关闭。
   /// 出错时流以 [TranslationException] 结束;取消不算错误(流正常结束、不发射)。
-  Stream<TranslationResult> translate(String text);
+  Stream<TranslationResult> translate(String text, {required TranslationMode mode});
 
   /// 取消在途生成。
   void cancel();
