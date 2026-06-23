@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativee/translation/prompt.dart';
+import 'package:nativee/translation/translator.dart';
 
 void main() {
   group('detectIsChinese (多数字符为准)', () {
@@ -10,40 +11,67 @@ void main() {
     test('纯标点/数字 -> false', () => expect(detectIsChinese('123 !!!'), isFalse));
   });
 
-  test('中文路径 prompt 要求 JSON 且含 翻译 字段与原文', () {
-    final p = buildTranslationPrompt('你好');
-    expect(p, contains('JSON'));
-    expect(p, contains('翻译'));
-    expect(p, contains('你好'));
+  group('翻译模式:纯翻译,方向由语言自动判断', () {
+    test('中文输入 -> 译为英文的指令(不走雅思)', () {
+      final m = buildTranslationMessages('你好', TranslationMode.translate);
+      expect(m.first.role, 'system');
+      expect(m.first.content, contains('JSON'));
+      expect(m.first.content, contains('翻译'));
+      expect(m.first.content, contains('to English'));
+      expect(m.first.content, isNot(contains('雅思')));
+      expect(m.last.role, 'user');
+      expect(m.last.content, '你好');
+    });
+
+    test('英文输入 -> 译为中文的指令(不走雅思/改写)', () {
+      final m = buildTranslationMessages('Hello', TranslationMode.translate);
+      expect(m.first.content, contains('JSON'));
+      expect(m.first.content, contains('翻译'));
+      expect(m.first.content, contains('to Chinese'));
+      expect(m.first.content, isNot(contains('雅思')));
+      expect(m.first.content, isNot(contains('改写')));
+      expect(m.last.content, 'Hello');
+    });
   });
 
-  test('英文路径 prompt 要求 JSON 含 翻译/改写/更好的表述 与原文', () {
-    final p = buildTranslationPrompt('I goed to school');
-    expect(p, contains('JSON'));
-    expect(p, contains('翻译'));
-    expect(p, contains('改写'));
-    expect(p, contains('更好的表述'));
-    expect(p, contains('I goed to school'));
+  group('IELTS 模式:恒走雅思优化(模式取代自动判断)', () {
+    test('英文输入 -> 雅思 JSON 指令(含 改写/更好的表述)', () {
+      final m = buildTranslationMessages('Hello', TranslationMode.ielts);
+      expect(m.first.role, 'system');
+      expect(m.first.content, contains('雅思'));
+      expect(m.first.content, contains('JSON'));
+      expect(m.first.content, contains('改写'));
+      expect(m.first.content, contains('更好的表述'));
+      expect(m.last.content, 'Hello');
+    });
+
+    test('即使输入中文也走雅思', () {
+      final m = buildTranslationMessages('你好', TranslationMode.ielts);
+      expect(m.first.content, contains('雅思'));
+    });
+
+    test('schema 字段顺序:更好的表述 在 改写、翻译 之前(便于先渲染)', () {
+      final content =
+          buildTranslationMessages('Hello', TranslationMode.ielts).first.content;
+      final better = content.indexOf('"更好的表述"');
+      final rewrite = content.indexOf('"改写"');
+      final trans = content.indexOf('"翻译"');
+      expect(better, greaterThanOrEqualTo(0));
+      expect(better, lessThan(rewrite));
+      expect(rewrite, lessThan(trans));
+    });
   });
 
-  test('中文路径 messages: system 要求 JSON + user 原文', () {
-    final m = buildTranslationMessages('你好');
-    expect(m.first.role, 'system');
-    expect(m.first.content, contains('JSON'));
-    expect(m.first.content, contains('翻译'));
-    expect(m.last.role, 'user');
-    expect(m.last.content, '你好');
-  });
+  test('buildTranslationPrompt 把指令与原文拼接,按模式取指令', () {
+    final zh = buildTranslationPrompt('你好', TranslationMode.translate);
+    expect(zh, contains('JSON'));
+    expect(zh, contains('翻译'));
+    expect(zh, contains('你好'));
 
-  test('英文路径 messages: 雅思 JSON system 指令 + user 原文', () {
-    final m = buildTranslationMessages('Hello');
-    expect(m.first.role, 'system');
-    expect(m.first.content, contains('雅思'));
-    expect(m.first.content, contains('JSON'));
-    expect(m.first.content, contains('改写'));
-    expect(m.first.content, contains('更好的表述'));
-    expect(m.last.role, 'user');
-    expect(m.last.content, 'Hello');
+    final ielts = buildTranslationPrompt('I goed to school', TranslationMode.ielts);
+    expect(ielts, contains('改写'));
+    expect(ielts, contains('更好的表述'));
+    expect(ielts, contains('I goed to school'));
   });
 
   test('ChatMessage.toJson shape', () {
